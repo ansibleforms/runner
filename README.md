@@ -70,7 +70,7 @@ Run directly on a host, the Runner's paths are the host's.
 
 ## An image per job
 
-A form may name the image its jobs run in (its `executionEnvironment`): the controller sends that image with the job, and the Runner pulls it.
+A form may name the image its jobs run in (`executionEnvironment`); the controller sends it with the job and the Runner pulls it.
 The controller offers only its allowed images: the published RTE images and the Designer's built ones.
 
 | Setting | What it does |
