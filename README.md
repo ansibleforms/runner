@@ -53,8 +53,7 @@ Its jobs run on one engine (`RTE_ENGINE`), in the image `RTE_IMAGE` names (`ansi
 | `podman` | The Podman socket mounted (`RTE_ENGINE_SOCKET` or `CONTAINER_HOST` when it is elsewhere) |
 | `kubernetes` | A pod whose service account has the Role below: the default when it runs in a pod |
 
-A Runner works with every controller that speaks the same contract, whatever their releases.
-[.env.example](.env.example) lists every setting, with its default.
+Any controller of the same socket contract works, whatever its release; [.env.example](.env.example) lists every setting and its default.
 
 ## Kubernetes
 
