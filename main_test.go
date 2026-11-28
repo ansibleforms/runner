@@ -127,6 +127,10 @@ func runEnv(t *testing.T, mode string) int {
 		t.Setenv("CONTROLLER_URL", "http://127.0.0.1:1")
 	}
 	t.Setenv("RTE_SPOOL_PATH", filepath.Join(t.TempDir(), "spool"))
+	// a fake ansible-playbook, first on the PATH : its version at once, as where ansible is not
+	bin := t.TempDir()
+	_ = os.WriteFile(filepath.Join(bin, "ansible-playbook"), []byte("#!/bin/sh\necho 'ansible-playbook [core 2.18.1]'\n"), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	wasStopped, wasEvery := stopped, healthEvery
 	stopped, healthEvery = make(chan struct{}), 10*time.Millisecond
 	t.Cleanup(func() { stopped, healthEvery = wasStopped, wasEvery })
@@ -168,7 +172,7 @@ func started(t *testing.T, port int) chan int {
 	t.Helper()
 	done := make(chan int, 1)
 	go func() { done <- run() }()
-	for i := 0; i < 200; i++ {
+	for i := 0; i < 500; i++ {
 		if code, _ := get(port, "/live"); code == http.StatusOK {
 			return done
 		}
