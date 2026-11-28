@@ -204,6 +204,7 @@ func engineOn(t *testing.T, h *host) *Engine {
 func TestStart(t *testing.T) {
 	h := newHost(t)
 	e := engineOn(t, h)
+	e.Binds = []string{"/srv/roles:/etc/ansible/roles:ro"}
 	ctx := context.Background()
 	id, err := e.Start(ctx, engine.Spec{JobID: 7, Image: "ghcr.io/x/rte:7"}, strings.NewReader("the job"))
 	if err != nil {
@@ -222,7 +223,8 @@ func TestStart(t *testing.T) {
 	defer h.mu.Unlock()
 	c := b.create
 	if c["Image"] != "ghcr.io/x/rte:7" || c["Entrypoint"].([]any)[0] != AgentPath || c["Cmd"].([]any)[0] != "job" || c["Env"].([]any)[0] != "LOG_LEVEL=debug" ||
-		c["Labels"].(map[string]any)[LabelJob] != "7" || c["Labels"].(map[string]any)[LabelRunner] != "rte-test-8000" || c["OpenStdin"] != true || c["StdinOnce"] != true {
+		c["Labels"].(map[string]any)[LabelJob] != "7" || c["Labels"].(map[string]any)[LabelRunner] != "rte-test-8000" || c["OpenStdin"] != true || c["StdinOnce"] != true ||
+		c["HostConfig"].(map[string]any)["Binds"].([]any)[0] != "/srv/roles:/etc/ansible/roles:ro" {
 		t.Errorf("created %v", c)
 	}
 	if string(b.agent) != "ELF the runner" || string(b.stdin) != "the job" || !b.running {

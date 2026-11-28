@@ -45,7 +45,10 @@ type Engine struct {
 	env    []string
 	// StopSeconds is how long a stopped container has to end its job before it is killed.
 	StopSeconds int
-	client      *http.Client
+	// Binds are the host paths each job's container gets (host:container:ro|rw), as the
+	// engine's host resolves them.
+	Binds  []string
+	client *http.Client
 }
 
 // New makes an engine.
@@ -248,6 +251,7 @@ func (e *Engine) Start(ctx context.Context, spec engine.Spec, stdin io.Reader) (
 		"Image": spec.Image, "Entrypoint": []string{AgentPath}, "Cmd": []string{"job"}, "Env": e.env,
 		"Labels":    map[string]string{LabelJob: strconv.FormatInt(spec.JobID, 10), LabelRunner: e.runner},
 		"OpenStdin": true, "StdinOnce": true, "AttachStdin": true, "Tty": false,
+		"HostConfig": map[string]any{"Binds": e.Binds},
 	}, &created)
 	if err != nil {
 		return "", err

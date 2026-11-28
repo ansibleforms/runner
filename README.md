@@ -55,6 +55,18 @@ Its jobs run on one engine (`RTE_ENGINE`), in the image `RTE_IMAGE` names (`ansi
 
 Any controller of the same socket contract works, whatever its release; [.env.example](.env.example) lists every setting and its default.
 
+## Host folders in the jobs
+
+Like AWX's "Paths to expose to isolated jobs", `RTE_JOB_MOUNTS` gives every job's container host folders or files, on Docker and Podman.
+It is a comma separated list of `host:container[:ro|rw]`, read-only unless `rw`, for an `ansible.cfg`, roles, collections or python packages kept on the host:
+
+```bash
+RTE_JOB_MOUNTS=/srv/af/ansible/ansible.cfg:/etc/ansible/ansible.cfg,/srv/af/ansible/roles:/etc/ansible/roles
+```
+
+The host paths are the engine's: its daemon resolves them on its own host, not in the Runner's container.
+`PYTHONPATH`, when set on the Runner, reaches the jobs too. On Kubernetes, build what the jobs need into `RTE_IMAGE` instead.
+
 ## Kubernetes
 
 On Kubernetes each job is a pod in the Runner's namespace (`RTE_NAMESPACE` for another one).
