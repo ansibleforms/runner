@@ -61,10 +61,11 @@ Like AWX's "Paths to expose to isolated jobs", `RTE_JOB_MOUNTS` gives every job'
 It is a comma separated list of `host:container[:ro|rw]`, read-only unless `rw`, for an `ansible.cfg`, roles, collections or python packages kept on the host:
 
 ```bash
-RTE_JOB_MOUNTS=/srv/af/ansible/ansible.cfg:/etc/ansible/ansible.cfg,/srv/af/ansible/roles:/etc/ansible/roles
+RTE_JOB_MOUNTS=/app/dist/persistent/ansible/roles:/etc/ansible/roles,/app/dist/persistent/ssh:/home/node/.ssh
 ```
 
-The host paths are the engine's: its daemon resolves them on its own host, not in the Runner's container.
+The first path is the Runner's own: in a container of the same engine it finds its own mounts and gives the job the host's folder behind them.
+Run directly on a host, the Runner's paths are the host's.
 `PYTHONPATH`, when set on the Runner, reaches the jobs too. On Kubernetes, build what the jobs need into `RTE_IMAGE` instead.
 
 ## Kubernetes

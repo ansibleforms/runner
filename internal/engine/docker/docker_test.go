@@ -31,6 +31,8 @@ type box struct {
 	running bool
 	exit    int
 	stopped bool
+	// mounts are what its inspection lists (the Runner's own container)
+	mounts []map[string]string
 }
 
 // host is a fake Docker host on a unix socket: images, containers, and what each call did.
@@ -172,7 +174,8 @@ func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Write(h.logs)
 	case len(parts) == 2 && parts[1] == "json":
-		fmt.Fprintf(w, `{"State":{"Running":%t,"ExitCode":%d}}`, b.running, b.exit)
+		mounts, _ := json.Marshal(b.mounts)
+		fmt.Fprintf(w, `{"State":{"Running":%t,"ExitCode":%d},"Mounts":%s}`, b.running, b.exit, mounts)
 	case len(parts) == 2 && parts[1] == "stop":
 		if !b.running {
 			w.WriteHeader(304)
@@ -403,5 +406,38 @@ func TestList(t *testing.T) {
 	h.fail["GET /containers/json"] = answer(500, "busy")
 	if _, err := e.List(ctx); err == nil {
 		t.Error("a list refused")
+	}
+}
+
+// TestResolve checks the binds' sources are the Runner's own paths: translated through its own
+// container's mounts (the longest one that holds them) when it runs in one, kept as they are
+// when it does not, or cannot tell.
+func TestResolve(t *testing.T) {
+	h := newHost(t)
+	e := engineOn(t, h)
+	ctx := context.Background()
+	binds := []string{"/app/dist/persistent/python:/py:ro", "/app/dist/persistent/ssh:/home/node/.ssh:ro", "/etc/x:/y:rw", "/app/dist/persistentX:/z:ro"}
+	was := hostname
+	defer func() { hostname = was }()
+	hostname = func() (string, error) { return "", errors.New("no name") }
+	if got := e.resolve(ctx, binds); strings.Join(got, ",") != strings.Join(binds, ",") {
+		t.Errorf("no host name: %v", got)
+	}
+	hostname = func() (string, error) { return "self", nil }
+	if got := e.resolve(ctx, binds); strings.Join(got, ",") != strings.Join(binds, ",") {
+		t.Errorf("not in a container: %v", got)
+	}
+	if got := e.resolve(ctx, nil); got != nil {
+		t.Errorf("none: %v", got)
+	}
+	h.mu.Lock()
+	h.boxes["self"] = &box{mounts: []map[string]string{
+		{"Source": "/srv/af/data", "Destination": "/app/dist/persistent"},
+		{"Source": "/srv/af/ssh", "Destination": "/app/dist/persistent/ssh"},
+	}}
+	h.mu.Unlock()
+	want := "/srv/af/data/python:/py:ro,/srv/af/ssh:/home/node/.ssh:ro,/etc/x:/y:rw,/app/dist/persistentX:/z:ro"
+	if got := e.resolve(ctx, binds); strings.Join(got, ",") != want {
+		t.Errorf("in a container: %v", got)
 	}
 }

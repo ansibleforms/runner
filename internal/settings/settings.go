@@ -346,8 +346,8 @@ func JobEnv() []string {
 
 // JobMount is a host folder or file each job's container gets (RTE_JOB_MOUNTS).
 type JobMount struct {
-	// Host is the path as the engine sees it: the engine's host resolves it, not the Runner's
-	// own container.
+	// Host is the path as the Runner sees it: in a container of the same engine, translated to
+	// the host's through that container's mounts ; else the host's own.
 	Host string
 	// Container is where the job sees it.
 	Container string
