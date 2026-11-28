@@ -68,6 +68,8 @@ The Runner's service account needs this Role, which [deploy/kubernetes-rbac.yaml
 | `pods/log` | get | Read the job's lines |
 | `pods/attach` | create, get | Write the job on the pod's stdin |
 
+[deploy/kubernetes-rbac.yaml](deploy/kubernetes-rbac.yaml) makes the service account `af-runner`, that Role and its binding:
+
 ```bash
 kubectl apply -n <namespace> -f deploy/kubernetes-rbac.yaml
 ```
