@@ -40,8 +40,6 @@ A Runner joins its controller in one of two modes (`RTE_MODE`):
 | `outbound` (default) | It dials the controller: no port to open on the Runner's side |
 | `inbound` | The controller dials it, for a Runner the controller can reach |
 
-Jobs run on Docker, Podman or Kubernetes, in the `RTE_IMAGE` image; [.env.example](.env.example) lists every setting.
-
 ## Documentation
 
 The Runner's reference lives on [ansibleforms.com](https://ansibleforms.com), with the rest of the AnsibleForms documentation:
