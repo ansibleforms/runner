@@ -3,6 +3,9 @@
 // would run it (internal/ansible), and writes its items, their secrets masked, as numbered lines
 // on its stdout, which the Runner reads as the container's logs. A SIGTERM (the container
 // stopped: the job aborted) stops the playbook's process group, the job then ended as aborted.
+// What comes on its stdin after the job are its pauses and resumes: a pause makes the playbook's
+// pause file, which holds it before its next task, a resume removes it. Its checkpoints go out
+// sealed with the job's own key, as the controller's own Runner seals them.
 package agent
 
 import (
@@ -21,6 +24,7 @@ import (
 	"github.com/ansibleforms/runner/internal/mask"
 	"github.com/ansibleforms/runner/internal/output"
 	"github.com/ansibleforms/runner/internal/plugins"
+	"github.com/ansibleforms/runner/internal/socket"
 )
 
 // What the tests replace: how the playbook runs, where the job's folder is made, and how its
@@ -30,15 +34,25 @@ var (
 	tempDir      = os.TempDir
 	kill         = syscall.Kill
 	pluginsWrite = plugins.Write
+	cacheWrite   = plugins.WriteCache
 )
 
-// lines is a job's IO: each item a numbered line, its secrets masked ; an abort its flag.
+// lines is a job's IO: each item a numbered line, its secrets masked ; an abort its flag ; a
+// pause its file.
 type lines struct {
 	w     *jobstream.Writer
 	mask  *mask.Job
 	mu    sync.Mutex
 	pid   int
 	abort bool
+	// id is the job, key its own key that seals its checkpoints (none: it records none)
+	id  int64
+	key []byte
+	// paused tells a pause is wanted, by who asked it ; pauseFile is the playbook's pause file
+	// while it runs
+	paused    bool
+	by        string
+	pauseFile string
 }
 
 // Output sends an output record.
@@ -99,6 +113,93 @@ func (l *lines) ResetAbort() {
 	l.abort = false
 }
 
+// PauseFile follows the playbook's pause file: a pause wanted before it started made at once ;
+// none once it ended, its pause forgotten.
+func (l *lines) PauseFile(file string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.pauseFile = file
+	if file == "" {
+		l.paused = false
+		return
+	}
+	if l.paused {
+		writeWho(file, l.by)
+	}
+}
+
+// Paused says the playbook holds before its next task.
+func (l *lines) Paused(after, next string) {
+	l.w.Write(map[string]any{"kind": "paused", "after": l.mask.Text(after), "next": l.mask.Text(next)})
+}
+
+// Resumed says the playbook goes on.
+func (l *lines) Resumed() {
+	l.w.Write(map[string]any{"kind": "resumed"})
+}
+
+// Checkpoints sends a batch of checkpoints, sealed with the job's key: the controller opens them,
+// nothing of them is read on the way.
+func (l *lines) Checkpoints(batch []map[string]any) {
+	sealed, err := socket.SealWithKey(batch, l.key, l.id)
+	if err != nil {
+		logger.Error("[Job %d] Its checkpoints cannot be sealed: %v", l.id, err)
+		return
+	}
+	l.w.Write(map[string]any{"kind": "checkpoints", "sealed": sealed})
+}
+
+// setPaused holds the playbook before its next task, or lets it go on, as the controller's own
+// Runner does: its pause file made (who asked it in it) or removed (who resumed it written beside
+// it, for the line the plugin prints) ; kept until the playbook starts when it has not yet.
+//
+// Args:
+//
+//	paused: true to hold it, false to let it go on.
+//	by: who asked the pause, or resumes it.
+func (l *lines) setPaused(paused bool, by string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	was := l.paused
+	if paused {
+		if by != "" {
+			l.by = by
+		}
+		l.paused = true
+		if l.pauseFile != "" && !was {
+			logger.Notice("[Job %d] Pauses before its next task", l.id)
+			writeWho(l.pauseFile, l.by)
+		}
+		return
+	}
+	l.paused = false
+	if l.pauseFile != "" && was {
+		logger.Notice("[Job %d] Goes on", l.id)
+		writeWho(l.pauseFile+".resumed", by)
+		if err := os.Remove(l.pauseFile); err != nil {
+			logger.Error("[Job %d] The resume could not be set: %v", l.id, err)
+		}
+	}
+}
+
+// writeWho writes a pause file, or the file of who resumed: who, as JSON, readable by its owner
+// only.
+//
+// Args:
+//
+//	file: the file.
+//	by: who ; none for null.
+func writeWho(file, by string) {
+	var who any
+	if by != "" {
+		who = by
+	}
+	data, _ := json.Marshal(map[string]any{"by": who})
+	if err := os.WriteFile(file, data, 0o600); err != nil {
+		logger.Error("The pause could not be set: %v", err)
+	}
+}
+
 // stop aborts the job: its flag set, its playbook's process group signalled when it runs.
 func (l *lines) stop() {
 	l.mu.Lock()
@@ -135,9 +236,18 @@ func Run(stdin io.Reader, stdout io.Writer, signals <-chan os.Signal) int {
 		return fail(1, err)
 	}
 	defer os.RemoveAll(work)
-	h, err := jobstream.ReadJob(stdin, work)
+	br := jobstream.NewReader(stdin)
+	h, err := jobstream.ReadJobFrom(br, work)
 	if err != nil {
 		return fail(h.LastOrder+1, err)
+	}
+	io.id, io.key = h.ID, h.Key
+	var resume *ansible.Resume
+	if len(h.Resume) > 0 {
+		resume = &ansible.Resume{}
+		if err := json.Unmarshal(h.Resume, resume); err != nil {
+			return fail(h.LastOrder+1, fmt.Errorf("the job's checkpoints cannot be read: %v", err))
+		}
 	}
 	var sec ansible.Secrets
 	if len(h.Secrets) > 0 {
@@ -152,8 +262,17 @@ func Run(stdin io.Reader, stdout io.Writer, signals <-chan os.Signal) int {
 		return fail(h.LastOrder+1, err)
 	}
 	ansible.PluginsDir = pluginsDir
+	// and the fact cache of a playbook that records checkpoints
+	if len(h.Key) > 0 {
+		cacheDir := filepath.Join(work, ".cache_plugins")
+		if err := cacheWrite(cacheDir); err != nil {
+			return fail(h.LastOrder+1, err)
+		}
+		ansible.CachePluginsDir = cacheDir
+	}
 
-	// step 3 : an abort while it runs
+	// step 3 : an abort while it runs ; a pause or a resume, as they come after the job
+	go jobstream.ReadControls(br, func(c jobstream.Control) { io.setPaused(c.Paused, c.By) })
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
@@ -170,6 +289,7 @@ func Run(stdin io.Reader, stdout io.Writer, signals <-chan os.Signal) int {
 		roots = append(roots, ansible.Root{Repository: inv.Repository, Dir: filepath.Join(work, inv.Folder)})
 	}
 	job := ansible.Job{ID: h.ID, Extravars: h.Extravars, LastOrder: h.LastOrder, Mask: io.mask, InventoryRoots: roots,
+		Checkpoints: len(h.Key) > 0, Resume: resume,
 		PlaybookDir: func(sub string) (string, error) {
 			if h.Playbook == "" {
 				return "", fmt.Errorf("the job came without its playbooks")
