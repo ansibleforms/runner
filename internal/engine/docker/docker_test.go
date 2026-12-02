@@ -170,7 +170,7 @@ func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			buf.Flush()
 			data, _ := io.ReadAll(buf)
 			h.mu.Lock()
-			b.stdin = data
+			b.stdin = append(b.stdin, data...)
 			h.mu.Unlock()
 		}()
 	case len(parts) == 2 && parts[1] == "start":
@@ -235,7 +235,7 @@ func TestStart(t *testing.T) {
 	defer h.mu.Unlock()
 	c := b.create
 	if c["Image"] != "ghcr.io/x/rte:7" || c["Entrypoint"].([]any)[0] != AgentPath || c["Cmd"].([]any)[0] != "job" || c["Env"].([]any)[0] != "LOG_LEVEL=debug" ||
-		c["Labels"].(map[string]any)[LabelJob] != "7" || c["Labels"].(map[string]any)[LabelRunner] != "rte-test-8000" || c["OpenStdin"] != true || c["StdinOnce"] != true ||
+		c["Labels"].(map[string]any)[LabelJob] != "7" || c["Labels"].(map[string]any)[LabelRunner] != "rte-test-8000" || c["OpenStdin"] != true || c["StdinOnce"] != false ||
 		c["HostConfig"].(map[string]any)["Binds"].([]any)[0] != "/srv/roles:/etc/ansible/roles:ro" {
 		t.Errorf("created %v", c)
 	}
@@ -247,6 +247,37 @@ func TestStart(t *testing.T) {
 	}
 	if len(h.auths) != 0 {
 		t.Errorf("a public image is pulled without a login: %v", h.auths)
+	}
+}
+
+// TestSend checks a control written on a running container's stdin, after its job, through an
+// attach of its own ; an attach refused said.
+func TestSend(t *testing.T) {
+	h := newHost(t)
+	e := engineOn(t, h)
+	ctx := context.Background()
+	id, err := e.Start(ctx, engine.Spec{JobID: 7, Image: "rte:7"}, strings.NewReader("the job"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdin := func() string { h.mu.Lock(); defer h.mu.Unlock(); return string(h.boxes[id].stdin) }
+	for i := 0; i < 200 && stdin() != "the job"; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := e.Send(ctx, id, []byte("pause\n")); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 200 && stdin() != "the jobpause\n"; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := stdin(); got != "the jobpause\n" {
+		t.Errorf("stdin %q", got)
+	}
+	h.mu.Lock()
+	h.fail["POST /containers/"+id+"/attach"] = answer(409, "container is not running")
+	h.mu.Unlock()
+	if err := e.Send(ctx, id, []byte("x")); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("refused: %v", err)
 	}
 }
 

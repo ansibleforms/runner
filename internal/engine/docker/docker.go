@@ -2,7 +2,8 @@
 // speaks) on their unix socket, without their SDK. A job's container is created from RTE_IMAGE
 // (pulled when the host does not have it), the Runner's own binary copied into it as its
 // entrypoint, its stdin attached before it starts so the whole job goes in, and labelled with its
-// job and its Runner.
+// job and its Runner. Its stdin stays open after the job (StdinOnce false): a pause or a resume is
+// written on it later through an attach of its own.
 package docker
 
 import (
@@ -24,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ansibleforms/runner/internal/engine"
 )
@@ -288,7 +290,7 @@ func (e *Engine) Start(ctx context.Context, spec engine.Spec, stdin io.Reader) (
 	err = e.callJSON(ctx, http.MethodPost, "/containers/create", map[string]any{
 		"Image": spec.Image, "Entrypoint": []string{AgentPath}, "Cmd": []string{"job"}, "Env": e.env,
 		"Labels":    map[string]string{LabelJob: strconv.FormatInt(spec.JobID, 10), LabelRunner: e.runner},
-		"OpenStdin": true, "StdinOnce": true, "AttachStdin": true, "Tty": false,
+		"OpenStdin": true, "StdinOnce": false, "AttachStdin": true, "Tty": false,
 		"HostConfig": map[string]any{"Binds": e.Binds},
 	}, &created)
 	if err != nil {
@@ -332,9 +334,30 @@ func (e *Engine) begin(ctx context.Context, id string, agent io.Reader, stdin io
 	if _, err := io.Copy(conn, stdin); err != nil {
 		return fmt.Errorf("the job cannot be written to its container: %v", err)
 	}
-	// its stdin closed: the job read whole
+	// this attach's end: the job read whole, the container's stdin left open (StdinOnce false)
 	return conn.(*net.UnixConn).CloseWrite()
 }
+
+// Send writes on a running container's stdin through an attach of its own, which ends once it is
+// written: the container's stdin stays open (StdinOnce false).
+func (e *Engine) Send(ctx context.Context, id string, data []byte) error {
+	conn, err := e.attach(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	_, err = conn.Write(data)
+	if err == nil {
+		// the attach's end: the host has taken what was written once it closes its side
+		_ = conn.(*net.UnixConn).CloseWrite()
+		_ = conn.SetReadDeadline(time.Now().Add(sendWait))
+		_, _ = io.Copy(io.Discard, conn)
+	}
+	return err
+}
+
+// sendWait is how long Send waits for the host to close its side of an attach.
+var sendWait = 5 * time.Second
 
 // attach attaches a container's stdin: the HTTP connection the host takes over as its stream.
 //
