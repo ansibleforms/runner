@@ -3,13 +3,15 @@
 // would run it (internal/ansible), and writes its items, their secrets masked, as numbered lines
 // on its stdout, which the Runner reads as the container's logs. A SIGTERM (the container
 // stopped: the job aborted) stops the playbook's process group, the job then ended as aborted.
-// What comes on its stdin after the job are its pauses and resumes: a pause makes the playbook's
-// pause file, which holds it before its next task, a resume removes it. Its checkpoints go out
-// sealed with the job's own key, as the controller's own Runner seals them.
+// Its pauses and resumes come after the job on its stdin (Kubernetes), or through its control
+// pipe, which the control command writes (Docker and Podman run it in the container): a pause
+// makes the playbook's pause file, which holds it before its next task, a resume removes it. Its
+// checkpoints go out sealed with the job's own key, as the controller's own Runner seals them.
 package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -17,6 +19,7 @@ import (
 	"path/filepath"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/ansibleforms/runner/internal/ansible"
 	"github.com/ansibleforms/runner/internal/jobstream"
@@ -35,7 +38,88 @@ var (
 	kill         = syscall.Kill
 	pluginsWrite = plugins.Write
 	cacheWrite   = plugins.WriteCache
+	// controlWait is how long the control command waits for the job to read its control pipe.
+	controlWait = 30 * time.Second
 )
+
+// controlPipe is the job's control pipe: a named pipe the job reads its pauses and resumes from,
+// one JSON line each, at a path the control command knows.
+//
+// Returns:
+//
+//	The path.
+func controlPipe() string { return filepath.Join(tempDir(), "ansibleforms-control") }
+
+// openControls makes the job's control pipe and reads it in the background: each pause or resume
+// handed to the job. Opened for reading and writing, it never ends when a writer goes.
+//
+// Args:
+//
+//	l: the job's IO.
+//
+// Returns:
+//
+//	What closes it ; nothing when it cannot be made (a pause then reaches the job on its stdin
+//	only).
+func openControls(l *lines) func() {
+	pipe := controlPipe()
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil && !errors.Is(err, os.ErrExist) {
+		logger.Warning("The job's control pipe cannot be made: %v", err)
+		return func() {}
+	}
+	f, err := os.OpenFile(pipe, os.O_RDWR, 0)
+	if err != nil {
+		logger.Warning("The job's control pipe cannot be read: %v", err)
+		return func() {}
+	}
+	go jobstream.ReadControls(f, func(c jobstream.Control) { l.setPaused(c.Paused, c.By) })
+	return func() {
+		_ = f.Close()
+		_ = os.Remove(pipe)
+	}
+}
+
+// Control is the control command (ansibleforms-rte-runner control <line>), which the Runner runs
+// in a job's container: it writes a pause or a resume on the job's control pipe, made when the job
+// did not make it yet, waiting up to controlWait for the job to read it.
+//
+// Args:
+//
+//	args: the control's line (jobstream.ControlLine), without its end.
+//	out: where it says why it failed.
+//
+// Returns:
+//
+//	The exit code: 0 once written, 1 when it could not be.
+func Control(args []string, out io.Writer) int {
+	if len(args) != 1 {
+		fmt.Fprintln(out, "the control command takes one control line")
+		return 1
+	}
+	pipe := controlPipe()
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil && !errors.Is(err, os.ErrExist) {
+		fmt.Fprintf(out, "the job's control pipe cannot be made: %v\n", err)
+		return 1
+	}
+	// without a reader a write-only open fails at once (ENXIO): tried again until the job reads it
+	deadline := time.Now().Add(controlWait)
+	for {
+		f, err := os.OpenFile(pipe, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+		if err == nil {
+			// a line shorter than a pipe's atomic write: written whole or not at all
+			_, err = f.Write([]byte(args[0] + "\n"))
+			f.Close()
+		}
+		if err == nil {
+			return 0
+		}
+		if time.Now().After(deadline) {
+			fmt.Fprintf(out, "the job does not read its control pipe: %v\n", err)
+			return 1
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
 
 // lines is a job's IO: each item a numbered line, its secrets masked ; an abort its flag ; a
 // pause its file.
@@ -225,6 +309,8 @@ func (l *lines) stop() {
 func Run(stdin io.Reader, stdout io.Writer, signals <-chan os.Signal) int {
 	w := jobstream.NewWriter(stdout)
 	io := &lines{w: w, mask: &mask.Job{}}
+	// its pauses and resumes, as they come, from its start (Docker and Podman)
+	defer openControls(io)()
 	fail := func(order int64, err error) int {
 		io.End(order, "stderr", "failed", "[ERROR]: "+err.Error(), map[string]any{})
 		return 1
@@ -271,7 +357,8 @@ func Run(stdin io.Reader, stdout io.Writer, signals <-chan os.Signal) int {
 		ansible.CachePluginsDir = cacheDir
 	}
 
-	// step 3 : an abort while it runs ; a pause or a resume, as they come after the job
+	// step 3 : an abort while it runs ; a pause or a resume, as they come after the job on its stdin
+	// (Kubernetes)
 	go jobstream.ReadControls(br, func(c jobstream.Control) { io.setPaused(c.Paused, c.By) })
 	done := make(chan struct{})
 	defer close(done)

@@ -48,10 +48,11 @@ type Found struct {
 // Engine starts and follows the jobs' containers.
 type Engine interface {
 	// Start starts a job's container, the job written on its stdin, and the Runner's binary its
-	// entrypoint (ansibleforms-rte-runner job). Its stdin stays open for what Send writes.
+	// entrypoint (ansibleforms-rte-runner job).
 	Start(ctx context.Context, spec Spec, stdin io.Reader) (string, error)
-	// Send writes on a running container's stdin, after its job: a control (a pause, a resume).
-	// A Runner that restarted sends on a container an earlier start made.
+	// Send hands a running container's job a control line (jobstream.ControlLine: a pause, a
+	// resume): on its stdin after the job (Kubernetes), or by an exec of the Runner's control
+	// command (Docker, Podman). A Runner that restarted sends to a container an earlier start made.
 	Send(ctx context.Context, id string, data []byte) error
 	// Logs reads its stdout from its start, followed to its end.
 	Logs(ctx context.Context, id string) (io.ReadCloser, error)

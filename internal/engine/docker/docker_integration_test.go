@@ -95,11 +95,11 @@ func TestRealPlaybook(t *testing.T) {
 }
 
 // TestRealPause pauses a real playbook and resumes it, as the Runner does on a pause message: the
-// pause written on the container's stdin after its job, the playbook held before its next task
-// (a paused item, "Paused by" in its output), then let go on by a resume ("Resumed by"), its later
-// tasks run and its end a success. Its checkpoints come sealed with the job's key, and open with
-// the Runner's token. A second run started again from checkpoints begins at its task two, with
-// the variable they restore.
+// pause handed to the job by an exec of the Runner's control command, the playbook held before
+// its next task (a paused item, "Paused by" in its output), then let go on by a resume ("Resumed
+// by"), its later tasks run and its end a success. Its checkpoints come sealed with the job's key,
+// and open with the Runner's token. A second run started again from checkpoints begins at its
+// task two, with the variable they restore.
 func TestRealPause(t *testing.T) {
 	binary, image := os.Getenv("AF_RUNNER_BINARY"), os.Getenv("RTE_IMAGE")
 	if binary == "" || image == "" {

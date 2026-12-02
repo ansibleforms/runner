@@ -103,7 +103,7 @@ jobs:
   # A real playbook in a real job's container, on Docker and on Podman: the Runner's static
   # binary copied into the RTE image, the job streamed in, its lines read back as the container's
   # logs ; one job ends successfully, one stopped ends as aborted, one is paused before its next
-  # task and resumed through its stdin (the integration tag).
+  # task and resumed by the Runner's control command, run by an exec (the integration tag).
   playbook:
     name: Playbook (${{ matrix.engine }})
     runs-on: ubuntu-latest

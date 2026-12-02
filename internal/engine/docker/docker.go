@@ -2,8 +2,9 @@
 // speaks) on their unix socket, without their SDK. A job's container is created from RTE_IMAGE
 // (pulled when the host does not have it), the Runner's own binary copied into it as its
 // entrypoint, its stdin attached before it starts so the whole job goes in, and labelled with its
-// job and its Runner. Its stdin stays open after the job (StdinOnce false): a pause or a resume is
-// written on it later through an attach of its own.
+// job and its Runner. A pause or a resume is handed to its job later by an exec of that binary's
+// control command: Podman closes a container's stdin once its first attach ends, whatever
+// StdinOnce says, so nothing more can be written there.
 package docker
 
 import (
@@ -25,7 +26,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/ansibleforms/runner/internal/engine"
 )
@@ -290,7 +290,7 @@ func (e *Engine) Start(ctx context.Context, spec engine.Spec, stdin io.Reader) (
 	err = e.callJSON(ctx, http.MethodPost, "/containers/create", map[string]any{
 		"Image": spec.Image, "Entrypoint": []string{AgentPath}, "Cmd": []string{"job"}, "Env": e.env,
 		"Labels":    map[string]string{LabelJob: strconv.FormatInt(spec.JobID, 10), LabelRunner: e.runner},
-		"OpenStdin": true, "StdinOnce": false, "AttachStdin": true, "Tty": false,
+		"OpenStdin": true, "StdinOnce": true, "AttachStdin": true, "Tty": false,
 		"HostConfig": map[string]any{"Binds": e.Binds},
 	}, &created)
 	if err != nil {
@@ -334,30 +334,41 @@ func (e *Engine) begin(ctx context.Context, id string, agent io.Reader, stdin io
 	if _, err := io.Copy(conn, stdin); err != nil {
 		return fmt.Errorf("the job cannot be written to its container: %v", err)
 	}
-	// this attach's end: the job read whole, the container's stdin left open (StdinOnce false)
+	// its stdin closed: the job read whole
 	return conn.(*net.UnixConn).CloseWrite()
 }
 
-// Send writes on a running container's stdin through an attach of its own, which ends once it is
-// written: the container's stdin stays open (StdinOnce false).
+// Send hands a running container's job a control line (a pause, a resume): the Runner's binary's
+// control command, run in the container by an exec, writes it on the job's control pipe. What
+// the command said is the error when it fails.
 func (e *Engine) Send(ctx context.Context, id string, data []byte) error {
-	conn, err := e.attach(ctx, id)
+	var created struct {
+		ID string `json:"Id"`
+	}
+	err := e.callJSON(ctx, http.MethodPost, "/containers/"+id+"/exec", map[string]any{
+		"Cmd": []string{AgentPath, "control", strings.TrimSpace(string(data))}, "AttachStdout": true, "AttachStderr": true,
+	}, &created)
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
-	_, err = conn.Write(data)
-	if err == nil {
-		// the attach's end: the host has taken what was written once it closes its side
-		_ = conn.(*net.UnixConn).CloseWrite()
-		_ = conn.SetReadDeadline(time.Now().Add(sendWait))
-		_, _ = io.Copy(io.Discard, conn)
+	// its output, read to its end: the command has ended then
+	res, err := e.call(ctx, http.MethodPost, "/exec/"+created.ID+"/start", strings.NewReader(`{"Detach":false,"Tty":false}`), "application/json")
+	if err != nil {
+		return err
 	}
-	return err
+	said, _ := io.ReadAll(&demux{body: res.Body})
+	res.Body.Close()
+	var info struct {
+		ExitCode int
+	}
+	if err := e.callJSON(ctx, http.MethodGet, "/exec/"+created.ID+"/json", nil, &info); err != nil {
+		return err
+	}
+	if info.ExitCode != 0 {
+		return fmt.Errorf("its control command ended with status %d: %s", info.ExitCode, strings.TrimSpace(string(said)))
+	}
+	return nil
 }
-
-// sendWait is how long Send waits for the host to close its side of an attach.
-var sendWait = 5 * time.Second
 
 // attach attaches a container's stdin: the HTTP connection the host takes over as its stream.
 //

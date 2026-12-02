@@ -375,3 +375,71 @@ func TestRunResumeFails(t *testing.T) {
 		t.Errorf("no fact cache: %s", out.String())
 	}
 }
+
+// TestControlPipe checks the pauses that come through the job's control pipe, as the control
+// command writes them (Docker and Podman): read while the job runs, the pipe removed once it
+// ended ; a control command that comes before the job made the pipe waits for it.
+func TestControlPipe(t *testing.T) {
+	wasTemp, wasRun := tempDir, runPlaybook
+	defer func() { tempDir, runPlaybook = wasTemp, wasRun }()
+	dir := t.TempDir()
+	tempDir = func() string { return dir }
+	file := filepath.Join(t.TempDir(), "pause")
+	early := make(chan int)
+	go func() {
+		var b bytes.Buffer
+		early <- Control([]string{string(bytes.TrimSpace(jobstream.ControlLine(true, "admin")))}, &b)
+	}()
+	runPlaybook = func(j ansible.Job, sec ansible.Secrets, jio ansible.IO) {
+		if code := <-early; code != 0 {
+			t.Errorf("an early control: %d", code)
+		}
+		jio.PauseFile(file)
+		waitFor(t, func() bool { data, _ := os.ReadFile(file); return string(data) == `{"by":"admin"}` })
+		var b bytes.Buffer
+		if code := Control([]string{string(bytes.TrimSpace(jobstream.ControlLine(false, "bob")))}, &b); code != 0 {
+			t.Errorf("control %d: %s", code, b.String())
+		}
+		waitFor(t, func() bool { _, err := os.Stat(file); return os.IsNotExist(err) })
+		jio.End(1, "stdout", "success", "", map[string]any{})
+	}
+	var out bytes.Buffer
+	time.Sleep(50 * time.Millisecond)
+	if code := Run(stream(t, jobstream.Header{Playbook: "p"}, nil), &out, make(chan os.Signal)); code != 0 {
+		t.Errorf("exit %d", code)
+	}
+	if _, err := os.Stat(controlPipe()); !os.IsNotExist(err) {
+		t.Error("the control pipe is left")
+	}
+}
+
+// TestControlFails checks a control command given no line, one whose pipe cannot be made, one no
+// job reads ; and a job whose control pipe cannot be made or opened, which runs without it.
+func TestControlFails(t *testing.T) {
+	wasTemp, wasWait := tempDir, controlWait
+	defer func() { tempDir, controlWait = wasTemp, wasWait }()
+	var b bytes.Buffer
+	if Control(nil, &b) != 1 || !strings.Contains(b.String(), "one control line") {
+		t.Errorf("no line: %s", b.String())
+	}
+	tempDir = func() string { return filepath.Join(t.TempDir(), "missing") }
+	b.Reset()
+	if Control([]string{"x"}, &b) != 1 || !strings.Contains(b.String(), "cannot be made") {
+		t.Errorf("no folder: %s", b.String())
+	}
+	if close := openControls(&lines{}); close == nil {
+		t.Error("no closer")
+	} else {
+		close()
+	}
+	dir := t.TempDir()
+	tempDir = func() string { return dir }
+	controlWait = 50 * time.Millisecond
+	b.Reset()
+	if Control([]string{"x"}, &b) != 1 || !strings.Contains(b.String(), "does not read its control pipe") {
+		t.Errorf("no reader: %s", b.String())
+	}
+	_ = os.Remove(controlPipe())
+	_ = os.WriteFile(controlPipe(), nil, 0o000)
+	openControls(&lines{})()
+}

@@ -19,7 +19,7 @@ The Runner is one small Go program; each package under `internal/` holds one par
 
 | Path | Holds |
 |---|---|
-| `main.go` | the start: its settings, its engine, its probes, its dial; the `job`, `health` and `version` commands |
+| `main.go` | the start: its settings, its engine, its probes, its dial; the `job`, `control`, `health` and `version` commands |
 | `internal/runner/` | the Runner's peer: the jobs the controller hands over, each one's container followed, its items |
 | `internal/engine/` | the engines of the jobs' containers: `docker` (Docker and Podman) and `kubernetes` |
 | `internal/jobstream/` | what goes between the Runner and a job's container: the job and its pauses on stdin, numbered lines out |
