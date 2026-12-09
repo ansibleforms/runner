@@ -159,6 +159,36 @@ func privateDir(prefix string, jobID int64) (string, error) {
 	return os.MkdirTemp(tempDir(), fmt.Sprintf("%s_%d_", prefix, jobID))
 }
 
+// KeptDir is the folder a job's extra vars file is kept in when its form says keepExtravars: in the
+// temporary folder, readable by this user only, as the job's own folder goes when the job ends.
+//
+// Returns:
+//
+//	The folder.
+func KeptDir() string {
+	return filepath.Join(tempDir(), "ansibleforms-kept")
+}
+
+// keepExtravars moves a job's extra vars file out of its folder, which goes, into KeptDir; a
+// failure is logged, and the file then goes with the folder.
+//
+// Args:
+//
+//	jobID: the job.
+//	file: the file.
+func keepExtravars(jobID int64, file string) {
+	kept := filepath.Join(KeptDir(), filepath.Base(file))
+	err := os.MkdirAll(KeptDir(), 0o700)
+	if err == nil {
+		err = os.Rename(file, kept)
+	}
+	if err != nil {
+		logger.Error("[Job %d] The extravars could not be kept: %v", jobID, err)
+		return
+	}
+	logger.Notice("[Job %d] Extravars kept in %s", jobID, kept)
+}
+
 // writePrivate writes a file only its owner reads.
 //
 // Args:
@@ -256,6 +286,14 @@ func Run(job Job, sec Secrets, io IO) {
 		return
 	}
 	defer os.RemoveAll(controlPath)
+	// and the job's own folder: its extra vars, the hidden ones holding its secrets and a re-run's
+	// limit, never written into the playbook's folder (a shared folder or a repository's tree)
+	jobDir, err := privateDir("af_job", job.ID)
+	if err != nil {
+		end(io, counter+1, "[ERROR]: Playbook failed: "+err.Error())
+		return
+	}
+	defer os.RemoveAll(jobDir)
 	keyEnv := map[string]string{}
 	if key != nil {
 		k, err := prepareKey(job.ID, key.PrivateKey, key.Passphrase)
@@ -283,9 +321,13 @@ func Run(job Job, sec Secrets, io IO) {
 		end(io, counter+1, "[ERROR]: none of the failed hosts can be re-run: their names are read by ansible as patterns")
 		return
 	}
-	files := Files{Extravars: fmt.Sprintf("extravars_%d.json", job.ID), Hidden: fmt.Sprintf("he_extravars_%d.json", job.ID), Vault: vaultPassword != ""}
+	files := Files{
+		Extravars: filepath.Join(jobDir, fmt.Sprintf("extravars_%d.json", job.ID)),
+		Hidden:    filepath.Join(jobDir, fmt.Sprintf("he_extravars_%d.json", job.ID)),
+		Vault:     vaultPassword != "",
+	}
 	if rerun != nil {
-		files.Limit = fmt.Sprintf("limit_%d.txt", job.ID)
+		files.Limit = filepath.Join(jobDir, fmt.Sprintf("limit_%d.txt", job.ID))
 	}
 	if extravars["__allowJinjaInExtravars__"] != true {
 		merged = MarkUnsafe(merged).(map[string]any)
@@ -414,7 +456,8 @@ func execute(job Job, io IO, r run, counter int64) {
 	var written []string
 	removeFiles := func() {
 		for _, f := range written {
-			if r.keep && filepath.Base(f) == r.files.Extravars {
+			if r.keep && f == r.files.Extravars {
+				keepExtravars(job.ID, f)
 				continue
 			}
 			_ = os.Remove(f)
@@ -438,7 +481,11 @@ func execute(job Job, io IO, r run, counter int64) {
 		if f.name == "" {
 			continue
 		}
-		file := filepath.Join(r.directory, f.name)
+		// a full path (the job's own folder) as it is ; a bare name in the playbook's folder
+		file := f.name
+		if !filepath.IsAbs(file) {
+			file = filepath.Join(r.directory, file)
+		}
 		if err := writePrivate(file, f.data); err != nil {
 			fail(err)
 			return
