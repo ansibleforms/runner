@@ -5,6 +5,10 @@ The changes made to the Runner between two releases wait under Unreleased and go
 
 ## Unreleased
 
+### Changed
+
+- **A job's files:** its extra vars, secrets and limit files go in a private folder of its own, removed when it ends
+
 ### Fixed
 
 - **A job on a new node:** an attach the API answers 5xx is tried again (`RTE_JOB_ATTACH_RETRY_SECONDS`, `RTE_JOB_ATTACH_BACKOFF_SECONDS`), on Kubernetes
