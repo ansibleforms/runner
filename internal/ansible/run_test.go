@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -104,9 +105,7 @@ case "$SCENARIO" in
 success)
   echo "args: $*"
   echo "warn" >&2
-  cat "extravars_$JOB.json"; echo
-  cat "he_extravars_$JOB.json"; echo
-  [ -f "limit_$JOB.txt" ] && cat "limit_$JOB.txt"
+  for a in "$@"; do case "$a" in @*) cat "${a#@}"; echo ;; esac; done
   read -r vault; echo "vault: $vault"
   echo "callbacks: $ANSIBLE_CALLBACK_PLUGINS mask: $AF_EVENTS_MASK_REGEX cp: $ANSIBLE_SSH_CONTROL_PATH_DIR"
   echo '{"type":"play","play":"p"}' >> "$AF_EVENTS_FILE"
@@ -205,9 +204,9 @@ func TestRunSuccess(t *testing.T) {
 	ev := map[string]any{"__playbook__": "site.yml", "__ansibleCredentials__": "c", "__vaultCredentials__": "v", "__limitHosts__": []any{"web1"}, "tpl": "{{ x }}"}
 	sec := Secrets{Credentials: map[string]any{"db": map[string]any{"password": "dbpass1"}}, Ansible: &Credential{User: "u", Password: "pw12"}, Vault: &Vault{Password: "vault-pw"}}
 	Run(job(dir, ev), sec, io)
-	out := io.text()
+	out := jobFolders.ReplaceAllString(io.text(), "@<job>/")
 	for _, want := range []string{
-		"args: -e @extravars_42.json -e @he_extravars_42.json --vault-password-file=/bin/cat --limit @limit_42.txt site.yml",
+		"args: -e @<job>/extravars_42.json -e @<job>/he_extravars_42.json --vault-password-file=/bin/cat --limit @<job>/limit_42.txt site.yml",
 		`"tpl":{"__ansible_unsafe":"{{ x }}"}`, `"__jobid__":42`, `"db":{"password":"dbpass1"}`,
 		`{"ansible_password":"pw12","ansible_user":"u"}`, "web1\n", "vault: vault-pw",
 		"callbacks: /plugins:~/.ansible/plugins/callback:/usr/share/ansible/plugins/callback mask: password|secret|token cp: ", "warn",
@@ -231,12 +230,25 @@ func TestRunSuccess(t *testing.T) {
 	if io.out[0].Order != 6 || io.end.order <= io.out[len(io.out)-1].Order {
 		t.Errorf("orders %d .. end %d", io.out[0].Order, io.end.order)
 	}
-	for _, f := range []string{"extravars_42.json", "he_extravars_42.json", "limit_42.txt", ".joblogs/job_log_42.log", ".joblogs/job_status_42.yml"} {
+	for _, f := range []string{".joblogs/job_log_42.log", ".joblogs/job_status_42.yml"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); !os.IsNotExist(err) {
 			t.Errorf("%s is left", f)
 		}
 	}
+	// the job's files in a folder of its own, gone with it ; none in the playbook's folder
+	if strings.Contains(io.text(), "@"+dir) || !jobFolders.MatchString(io.text()) {
+		t.Errorf("the files are not in the job's own folder:\n%s", io.text())
+	}
+	if left, _ := filepath.Glob(filepath.Join(tempDir(), "af_job_42_*")); len(left) != 0 {
+		t.Errorf("the job's folder is left: %v", left)
+	}
+	if names, _ := os.ReadDir(dir); len(names) != 1 || names[0].Name() != ".joblogs" {
+		t.Errorf("written into the playbook's folder: %v", names)
+	}
 }
+
+// jobFolders matches a job's own folder in an argument (@<temp>/af_job_42_<random>/).
+var jobFolders = regexp.MustCompile(`@\S*/af_job_42_[^/]+/`)
 
 // TestRunEnds checks the ends of a playbook: failed with its status, stopped by something else,
 // ended by another signal, aborted by the operator.
@@ -317,8 +329,21 @@ func TestRunKeyAndKeep(t *testing.T) {
 	if !strings.Contains(out, `"ansible_ssh_private_key_file":"`) || strings.Contains(out, "ansible_password") || !strings.Contains(out, `"tpl":"{{ x }}"`) {
 		t.Errorf("output %s", out)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "extravars_42.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(KeptDir(), "extravars_42.json")); err != nil {
 		t.Error("extra vars kept")
+	}
+	if _, err := os.Stat(filepath.Join(KeptDir(), "he_extravars_42.json")); !os.IsNotExist(err) {
+		t.Error("the hidden extra vars are never kept")
+	}
+	if st, err := os.Stat(KeptDir()); err != nil || st.Mode().Perm() != 0o700 {
+		t.Errorf("the kept folder: %v %v", st, err)
+	}
+	// a kept folder that cannot be made: the file goes with the job's folder
+	_ = os.RemoveAll(KeptDir())
+	_ = os.WriteFile(KeptDir(), nil, 0o600)
+	Run(job(dir, ev), Secrets{Ansible: &Credential{User: "u", PrivateKey: "-----BEGIN KEY-----\r\nabc\r\n-----END KEY-----\r\n"}}, &fakeIO{})
+	if left, _ := filepath.Glob(filepath.Join(tempDir(), "af_job_42_*")); len(left) != 0 {
+		t.Errorf("the job's folder is left: %v", left)
 	}
 }
 
@@ -395,8 +420,9 @@ func TestRunInventories(t *testing.T) {
 // TestRunPrivateFolders checks each private folder that cannot be made ends the job ; and files
 // that cannot be written in the playbook's folder.
 func TestRunPrivateFolders(t *testing.T) {
-	// the folders, in the order they are made : the ssh connections', the events', the artifacts'
-	for fail := 1; fail <= 3; fail++ {
+	// the folders, in the order they are made : the ssh connections', the job's, the events', the
+	// artifacts'
+	for fail := 1; fail <= 4; fail++ {
 		dir := setup(t, "success")
 		tmp, n := t.TempDir(), 0
 		tempDir = func() string {
@@ -412,10 +438,11 @@ func TestRunPrivateFolders(t *testing.T) {
 			t.Errorf("folder %d: %+v", fail, io.end)
 		}
 	}
+	// a file that cannot be written (a bare name, in the playbook's folder) : the job fails, the
+	// files written before it removed
 	dir := setup(t, "success")
-	_ = os.Mkdir(filepath.Join(dir, "he_extravars_42.json"), 0o700)
 	io := &fakeIO{}
-	Run(job(dir, map[string]any{"__playbook__": "p"}), Secrets{}, io)
+	execute(job(dir, nil), io, run{directory: dir, files: Files{Extravars: "extravars_42.json", Hidden: "missing/he_extravars_42.json"}}, 5)
 	if !strings.HasPrefix(io.end.message, "[ERROR]: Playbook failed: ") {
 		t.Errorf("a file that cannot be written: %+v", io.end)
 	}
@@ -442,9 +469,9 @@ func TestRunCheckpoints(t *testing.T) {
 	j.Checkpoints = true
 	j.Resume = &Resume{StartAt: "t2", Failed: []string{"web2"}, Vars: map[string]any{"web1": map[string]any{"a": 1.0}}}
 	Run(j, Secrets{}, io)
-	out := io.text()
+	out := jobFolders.ReplaceAllString(io.text(), "@<job>/")
 	for _, want := range []string{
-		"args: -e @extravars_42.json -e @he_extravars_42.json --limit all,!web2 --start-at-task t2 site.yml",
+		"args: -e @<job>/extravars_42.json -e @<job>/he_extravars_42.json --limit all,!web2 --start-at-task t2 site.yml",
 		"cache: af_facts /cache:~/.ansible/plugins/cache:/usr/share/ansible/plugins/cache",
 		`resume: {"facts":{},"vars":{"web1":{"a":1}}}`,
 	} {
