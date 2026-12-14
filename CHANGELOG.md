@@ -5,6 +5,10 @@ The changes made to the Runner between two releases wait under Unreleased and go
 
 ## Unreleased
 
+## 7.11.0
+
+The RTE Runner of [AnsibleForms 7.11.0](https://github.com/ansibleforms/ansibleforms/releases/tag/7.11.0).
+
 ### Changed
 
 - **A job's files:** its extra vars, secrets and limit files go in a private folder of its own, removed when it ends
