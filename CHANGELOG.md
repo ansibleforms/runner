@@ -7,8 +7,8 @@ The changes made to the Runner between two releases wait under Unreleased and go
 
 ### Fixed
 
-- **A Kubernetes job no longer fails when the API ends its attach first**: once the whole job is written,
-  a closing handshake the API cuts short is no error.
+- **A job's attach ended first by the API:** once the whole job is written, a closing handshake the API
+  cuts short is no failure, on Kubernetes
 
 ## 7.12.0
 
