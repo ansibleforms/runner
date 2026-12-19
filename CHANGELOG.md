@@ -5,6 +5,11 @@ The changes made to the Runner between two releases wait under Unreleased and go
 
 ## Unreleased
 
+### Fixed
+
+- **A job's attach ended first by the API:** once the whole job is written, a closing handshake the API
+  cuts short is no failure, on Kubernetes
+
 ## 7.12.0
 
 The RTE Runner of [AnsibleForms 7.12.0](https://github.com/ansibleforms/ansibleforms/releases/tag/7.12.0).

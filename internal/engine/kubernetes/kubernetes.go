@@ -949,7 +949,11 @@ func (e *Engine) attach(ctx context.Context, name string, stdin io.Reader) error
 			}
 		}
 	}
-	return conn.Close(websocket.StatusNormalClosure, "")
+	// the job is written whole ; the closing handshake is a courtesy the API may cut short (it
+	// ends the socket as soon as the v5 stdin close is read, before answering the close), so a
+	// failed close ("use of closed network connection") is not the job's failure
+	_ = conn.Close(websocket.StatusNormalClosure, "")
+	return nil
 }
 
 // Logs reads a pod's job container's output from its start, followed to its end.

@@ -53,6 +53,9 @@ type api struct {
 	logs      string
 	// closeAttach closes the attach socket at once, and tells it closed
 	closeAttach chan struct{}
+	// cutClose ends the attach socket as soon as the v5 stdin close is read, without its side
+	// of the closing handshake
+	cutClose bool
 	// dropToken removes the token file once a pod runs
 	dropToken string
 	// raw are answers given as they are, by their "METHOD /path": the Runner's own pod
@@ -221,6 +224,11 @@ func (a *api) attach(w http.ResponseWriter, r *http.Request, p *fakePod) {
 		}
 		a.mu.Unlock()
 		if msg[0] == 255 {
+			// an API that ends the socket at once, without its side of the closing handshake
+			if a.cutClose {
+				conn.CloseNow()
+				return
+			}
 			_ = conn.Close(websocket.StatusNormalClosure, "")
 			return
 		}
@@ -267,6 +275,30 @@ func TestInCluster(t *testing.T) {
 
 // TestStart checks a job's pod: made as its spec says (the init container copying the binary,
 // the job container running it with its stdin, labels, environment, pull secrets), waited for
+// an API that ends the attach socket at once after the job's stdin close, before answering the
+// closing handshake: the job is written whole, so the start is no failure (the CI flake of
+// TestJobMounts, "failed to close WebSocket: use of closed network connection").
+func TestStartAttachCutShort(t *testing.T) {
+	was := pollEvery
+	pollEvery = time.Millisecond
+	defer func() { pollEvery = was }()
+	for range 20 {
+		a := newAPI(t)
+		a.cutClose = true
+		e := engineOn(t, a)
+		job := strings.Repeat("the job ", 1000)
+		if _, err := e.Start(context.Background(), engine.Spec{Image: "rte:1"}, strings.NewReader(job)); err != nil {
+			t.Fatalf("cut short: %v", err)
+		}
+		_, p := a.pod()
+		a.mu.Lock()
+		if string(p.stdin) != job {
+			t.Errorf("cut short: stdin %d bytes, want %d", len(p.stdin), len(job))
+		}
+		a.mu.Unlock()
+	}
+}
+
 // until it runs, the job written whole on its stdin and closed ; on a v4 socket too.
 func TestStart(t *testing.T) {
 	was := pollEvery
