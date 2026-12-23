@@ -32,6 +32,9 @@ type Resume struct {
 	// set_fact, include_vars), which the af_events plugin sets back.
 	Facts map[string]any `json:"facts"`
 	Vars  map[string]any `json:"vars"`
+	// EventOrder is the number of the job's last event stored: this run's go on from it, as the
+	// controller keeps one event a number. 0 from an application before 7.13.0.
+	EventOrder int64 `json:"eventOrder"`
 }
 
 // ResumeArgs are the arguments of a playbook that starts again from its checkpoints: at its first

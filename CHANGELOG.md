@@ -9,6 +9,8 @@ The changes made to the Runner between two releases wait under Unreleased and go
 
 - **A job's attach ended first by the API:** once the whole job is written, a closing handshake the API
   cuts short is no failure, on Kubernetes
+- **A playbook resumed after its runner was lost:** it keeps all its events, numbered on from the last one
+  stored (with AnsibleForms 7.13.0)
 
 ## 7.12.0
 

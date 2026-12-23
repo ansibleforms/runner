@@ -1,7 +1,7 @@
 // Package events reads a playbook's events as the af_events plugin writes them (one JSON line
 // each), as the controller's own Runner reads them (server/src/rte/events.js in the application):
 // the file read every half second from where it was left, a line cut at its end kept for the next
-// read, each event numbered from 1, handed on in batches of at most 500 events or 2 MiB.
+// read, each event numbered on from the last one stored, handed on in batches of at most 500 events or 2 MiB.
 package events
 
 import (
@@ -42,13 +42,14 @@ type Tail struct {
 //
 //	file: the events file.
 //	dir: its private folder, removed with it at the end ; empty when it has none.
+//	last: the number of the job's last event stored: the first one read is the next. 0 for a first run.
 //	write: what takes each batch, in order.
 //
 // Returns:
 //
 //	The tail ; Stop ends it.
-func Start(file, dir string, write func([]map[string]any)) *Tail {
-	t := &Tail{file: file, dir: dir, write: write, stop: make(chan struct{}), done: make(chan struct{})}
+func Start(file, dir string, last int64, write func([]map[string]any)) *Tail {
+	t := &Tail{file: file, dir: dir, order: last, write: write, stop: make(chan struct{}), done: make(chan struct{})}
 	ticker := time.NewTicker(Every)
 	go func() {
 		defer close(t.done)
