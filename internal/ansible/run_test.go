@@ -467,7 +467,7 @@ func TestRunCheckpoints(t *testing.T) {
 	io := &fakeIO{}
 	j := job(dir, map[string]any{"__playbook__": "site.yml"})
 	j.Checkpoints = true
-	j.Resume = &Resume{StartAt: "t2", Failed: []string{"web2"}, Vars: map[string]any{"web1": map[string]any{"a": 1.0}}}
+	j.Resume = &Resume{StartAt: "t2", Failed: []string{"web2"}, Vars: map[string]any{"web1": map[string]any{"a": 1.0}}, EventOrder: 27}
 	Run(j, Secrets{}, io)
 	out := jobFolders.ReplaceAllString(io.text(), "@<job>/")
 	for _, want := range []string{
@@ -491,6 +491,9 @@ func TestRunCheckpoints(t *testing.T) {
 				t.Errorf("a pause left in the events: %v", e)
 			}
 		}
+	}
+	if len(io.events) == 0 || len(io.events[0]) == 0 || io.events[0][0]["order"] != int64(28) {
+		t.Errorf("the events go on from the last one stored: %v", io.events)
 	}
 	if len(io.checkpoints) != 1 || io.checkpoints[0]["type"] != "progress" {
 		t.Errorf("checkpoints %v", io.checkpoints)

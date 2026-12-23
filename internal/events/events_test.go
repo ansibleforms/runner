@@ -42,7 +42,7 @@ func TestTail(t *testing.T) {
 	_ = os.Mkdir(sub, 0o700)
 	file := filepath.Join(sub, "events.jsonl")
 	b := &batches{}
-	tail := Start(file, sub, b.write)
+	tail := Start(file, sub, 0, b.write)
 	time.Sleep(30 * time.Millisecond)
 	f, _ := os.OpenFile(file, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	_, _ = f.WriteString(`{"type":"play","play":"p"}` + "\n" + "not json\n\n" + `{"type":"ta`)
@@ -65,6 +65,18 @@ func TestTail(t *testing.T) {
 	}
 	if _, err := os.Stat(sub); !os.IsNotExist(err) {
 		t.Error("the file and its folder are removed")
+	}
+}
+
+// TestTailGoesOn checks the events of a playbook that starts again are numbered on from the last one stored.
+func TestTailGoesOn(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "events.jsonl")
+	_ = os.WriteFile(file, []byte(`{"type":"play"}`+"\n"+`{"type":"task"}`+"\n"), 0o600)
+	b := &batches{}
+	Start(file, "", 27, b.write).Stop()
+	all := b.all()
+	if len(all) != 1 || len(all[0]) != 2 || all[0][0]["order"] != int64(28) || all[0][1]["order"] != int64(29) {
+		t.Errorf("events %v", all)
 	}
 }
 

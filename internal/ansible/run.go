@@ -564,10 +564,14 @@ func execute(job Job, io IO, r run, counter int64) {
 	// a pause wanted before it started holds it before its first task ; none once it ended
 	io.PauseFile(pauseFile)
 	defer io.PauseFile("")
-	tail := events.Start(eventsFile, "", func(batch []map[string]any) { EventsAndPauses(io, batch) })
+	var lastEvent int64
+	if job.Resume != nil {
+		lastEvent = job.Resume.EventOrder
+	}
+	tail := events.Start(eventsFile, "", lastEvent, func(batch []map[string]any) { EventsAndPauses(io, batch) })
 	var checkpoints *events.Tail
 	if checkpointFile != "" {
-		checkpoints = events.Start(checkpointFile, "", io.Checkpoints)
+		checkpoints = events.Start(checkpointFile, "", 0, io.Checkpoints)
 	}
 	var readers sync.WaitGroup
 	for stream, pipe := range map[string]*os.File{"stdout": outR, "stderr": errR} {
