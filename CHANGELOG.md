@@ -5,6 +5,10 @@ The changes made to the Runner between two releases wait under Unreleased and go
 
 ## Unreleased
 
+## 7.13.0
+
+The RTE Runner of [AnsibleForms 7.13.0](https://github.com/ansibleforms/ansibleforms/releases/tag/7.13.0).
+
 ### Fixed
 
 - **A job's attach ended first by the API:** once the whole job is written, a closing handshake the API
