@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -585,5 +586,36 @@ func TestResolve(t *testing.T) {
 	}
 	if strings.Join(got, ",") != want {
 		t.Errorf("after a start cancelled: %v", got)
+	}
+}
+
+// TestCheck checks the host can be used while its socket answers ; a socket the Runner may not
+// open says the group to give its container, or its user when the group is not what is missing.
+func TestCheck(t *testing.T) {
+	h := newHost(t)
+	e := engineOn(t, h)
+	ctx := context.Background()
+	if err := e.Check(ctx); err != nil {
+		t.Errorf("a host that answers: %v", err)
+	}
+	h.fail["GET /containers/json"] = answer(500, "busy")
+	if err := e.Check(ctx); err == nil || err.Error() != "busy (500)" {
+		t.Errorf("a host that refuses: %v", err)
+	}
+	was := inGroup
+	defer func() { inGroup = was }()
+	inGroup = func(int) bool { return false }
+	e.client.CloseIdleConnections()
+	for mode, want := range map[os.FileMode]string{0o060: "ENGINE_SOCKET_GID=" + strconv.Itoa(os.Getegid()), 0: "RTE_USER=0"} {
+		if err := os.Chmod(h.socket, mode); err != nil {
+			t.Fatal(err)
+		}
+		err := e.Check(ctx)
+		if err == nil || !strings.Contains(err.Error(), "permission denied") || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "http://") {
+			t.Errorf("mode %o: %v", mode, err)
+		}
+	}
+	if !was(os.Getegid()) || was(-1) {
+		t.Error("the groups of the process")
 	}
 }

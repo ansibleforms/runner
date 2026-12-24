@@ -9,6 +9,10 @@ The changes made to the Runner between two releases wait under Unreleased and go
 
 - **The image is rebuilt every day,** under the same tags, with Alpine's security fixes.
 
+### Fixed
+
+- **A runner that cannot use its engine:** its container is unhealthy, its log and `/ready` say so, and AnsibleForms gets the reason
+
 ## 7.13.0
 
 The RTE Runner of [AnsibleForms 7.13.0](https://github.com/ansibleforms/ansibleforms/releases/tag/7.13.0).

@@ -232,13 +232,34 @@ func (e *Engine) headers() (http.Header, error) {
 //
 //	When the API cannot be reached, or refuses (an apiError).
 func (e *Engine) call(ctx context.Context, method, path string, body any, contentType string) (*http.Response, error) {
+	return e.callAt(ctx, method, "/api/v1/namespaces/"+url.PathEscape(e.cfg.Namespace)+path, body, contentType)
+}
+
+// callAt calls the API as call does, at a path of its own (an access review is in no namespace).
+//
+// Args:
+//
+//	ctx: its context.
+//	method: the HTTP method.
+//	path: the whole path, with its query.
+//	body: what goes, as JSON ; nil for nothing.
+//	contentType: its type.
+//
+// Returns:
+//
+//	The response, its body to close ; only a 2xx.
+//
+// Errors:
+//
+//	When the API cannot be reached, or refuses (an apiError).
+func (e *Engine) callAt(ctx context.Context, method, path string, body any, contentType string) (*http.Response, error) {
 	var in io.Reader
 	if body != nil {
 		// what goes is the engine's own maps: always JSON
 		raw, _ := json.Marshal(body)
 		in = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, e.cfg.API+"/api/v1/namespaces/"+url.PathEscape(e.cfg.Namespace)+path, in)
+	req, err := http.NewRequestWithContext(ctx, method, e.cfg.API+path, in)
 	if err != nil {
 		return nil, err
 	}
@@ -304,6 +325,46 @@ func (e *Engine) callJSON(ctx context.Context, method, path string, body any, co
 func notFound(err error) bool {
 	var a *apiError
 	return errors.As(err, &a) && a.status == http.StatusNotFound
+}
+
+// ─── whether it can be used ───────────────────────────────────────────────────
+
+// needed is what every job takes of the Runner's Role (deploy/kubernetes-rbac.yaml).
+var needed = []struct{ verb, resource, sub string }{
+	{"create", "pods", ""}, {"get", "pods", ""}, {"get", "pods", "log"}, {"get", "pods", "attach"},
+}
+
+// Check asks the API whether the Runner's service account may do what every job takes. A cluster
+// that does not let it ask cannot say: no error then.
+func (e *Engine) Check(ctx context.Context) error {
+	for _, n := range needed {
+		res, err := e.callAt(ctx, http.MethodPost, "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews", map[string]any{
+			"apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectAccessReview",
+			"spec": map[string]any{"resourceAttributes": map[string]string{"namespace": e.cfg.Namespace, "verb": n.verb, "resource": n.resource, "subresource": n.sub}},
+		}, "application/json")
+		var refused *apiError
+		if errors.As(err, &refused) && refused.status == http.StatusForbidden {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var review struct {
+			Status struct {
+				Allowed bool `json:"allowed"`
+			} `json:"status"`
+		}
+		err = json.NewDecoder(res.Body).Decode(&review)
+		res.Body.Close()
+		if err != nil {
+			return fmt.Errorf("the API's answer cannot be read: %v", err)
+		}
+		if !review.Status.Allowed {
+			what := strings.TrimSuffix(n.resource+"/"+n.sub, "/")
+			return fmt.Errorf("the runner's service account may not %s %s in the namespace %s: give it the Role of deploy/kubernetes-rbac.yaml", n.verb, what, e.cfg.Namespace)
+		}
+	}
+	return nil
 }
 
 // ─── a job's pod ──────────────────────────────────────────────────────────────

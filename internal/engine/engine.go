@@ -47,6 +47,9 @@ type Found struct {
 
 // Engine starts and follows the jobs' containers.
 type Engine interface {
+	// Check tells whether it can start and follow jobs now: nil, else why not and how to put it
+	// right. It changes nothing on the engine.
+	Check(ctx context.Context) error
 	// Start starts a job's container, the job written on its stdin, and the Runner's binary its
 	// entrypoint (ansibleforms-rte-runner job). ctx ending stops a start that waits, its
 	// container removed ; it is cancelled once Start returned, so nothing may keep it.
