@@ -80,3 +80,6 @@ The Runner's version follows AnsibleForms'. When the app releases, Follow app re
 with the version) opens a pull request that moves `internal/version/version.go` to that version and turns the changelog's Unreleased section into its entry.
 Once it is merged and CI is green, the Release workflow publishes `ghcr.io/ansibleforms/ansibleforms-rte-runner` on amd64 and arm64,
 and creates the release with the static binaries. Changes merged between two app releases are listed under Unreleased and go out with the next one.
+
+Between releases, the weekly Refresh image workflow rebuilds the latest release's image from its tag and pushes it again under the
+same tags, for Alpine's security fixes. The code and the pinned versions stay those of the release.
