@@ -12,7 +12,8 @@
 //	RTE -> controller
 //	  hello    who it is: id, version, contract, capacity, ansible, the jobs it runs, the
 //	           ones it still has items for and the ones it holds paused, its settings
-//	  health   every 20 s, and after a settings message: the jobs it runs, its free slots
+//	  health   every 20 s, and after a settings message: the jobs it runs, its free slots, and
+//	           why its engine cannot be used (engineError)
 //	  claimed  it took a job ; refused : it did not (busy, ...)
 //	  item     one numbered item of a job: output, events, log, started, exited, paused,
 //	           resumed, checkpoints, end, abandon ; kept on its disk until the controller acks

@@ -41,7 +41,7 @@ func usage() {
 
 Commands:
   run      meet the controller and run the jobs it hands over (default)
-  health   exit 0 when its probes answer: the image's HEALTHCHECK
+  health   exit 0 when its probes answer and its engine can be used: the image's HEALTHCHECK
   job      run the job its stdin carries, inside the job's container (the Runner starts it)
   control  hand a running job a pause or a resume, inside its container (the Runner runs it)
   version  print its version
@@ -52,8 +52,9 @@ CONTROLLER_URL, PORT and LOG_LEVEL, and the others .env.example lists.
 }
 
 // What main and run call, the tests replace: the process's exit, what run waits on once
-// started, whether the process stops, and how often it sends its health. Nothing closes stopped in the process: SIGTERM runs the closers of internal/shutdown,
-// which end it.
+// started, whether the process stops, and how often it sends its health and checks its engine.
+// Nothing closes stopped in the process: SIGTERM runs the closers of internal/shutdown, which
+// end it.
 var (
 	exit        = os.Exit
 	executable  = os.Executable
@@ -166,17 +167,35 @@ func placeJobs(cfg *kubernetes.Config) {
 	cfg.AttachBackoffMax, _ = settings.JobAttachBackoffMax()
 }
 
-// health is the image's HEALTHCHECK: healthy when its port takes a connection.
+// health is the image's HEALTHCHECK: healthy when its probes answer and its engine can be used.
+// Not connected to the controller is healthy: /ready says that. A restart does not repair a wrong
+// group on the engine's socket, but the container shows as unhealthy instead of failing each job.
 //
 // Returns:
 //
 //	The exit code: 0 healthy, 1 not.
 func health() int {
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(settings.Port())), 4500*time.Millisecond)
+	scheme := "http"
+	if settings.HTTPS() {
+		scheme = "https"
+	}
+	// itself, on the loopback, and no secret sent: its certificate, made for another name, is not
+	// checked ; no proxy either
+	client := &http.Client{Timeout: 4500 * time.Millisecond, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	res, err := client.Get(scheme + "://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(settings.Port())) + "/ready")
 	if err != nil {
+		fmt.Println(err)
 		return 1
 	}
-	_ = conn.Close()
+	defer res.Body.Close()
+	var said struct {
+		Engine string `json:"engine"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&said)
+	if said.Engine != "" {
+		fmt.Println(said.Engine)
+		return 1
+	}
 	return 0
 }
 
@@ -194,30 +213,43 @@ func answer(w http.ResponseWriter, status int, body map[string]string) {
 }
 
 // probes are its container's probes, as the controller's own Runner answers them: /live while it
-// runs, /ready once it can take jobs.
+// runs, /ready once it can take jobs. While its engine cannot be used both modes say so in
+// engine, without the details, which its log has: anybody may ask. Outbound it is not ready then.
+// Inbound it stays ready: the controller has to reach it to hear why, and in the app's own pod the
+// probes ask /ready, so the app would go down with it.
 //
 // Args:
 //
 //	connected: tells whether the controller welcomed it (outbound mode) ; inbound is ready while
 //	  it does not stop.
+//	engineError: tells why its engine cannot be used, empty when it can.
 //
 // Returns:
 //
 //	The handler.
-func probes(connected func() bool) *http.ServeMux {
+func probes(connected func() bool, engineError func() string) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/live", func(w http.ResponseWriter, r *http.Request) {
 		answer(w, http.StatusOK, map[string]string{"status": "live"})
 	})
 	mux.HandleFunc("/ready", func(w http.ResponseWriter, r *http.Request) {
+		status, body := http.StatusOK, map[string]string{"status": "ready"}
+		notReady := func(reason string) {
+			status, body["status"], body["reason"] = http.StatusServiceUnavailable, "not ready", reason
+		}
+		outbound := settings.Mode() == "outbound"
+		if engineError() != "" {
+			body["engine"] = "its engine (" + settings.Engine() + ") cannot be used, so no job can run: its log says why"
+		}
 		switch {
 		case stopping():
-			answer(w, http.StatusServiceUnavailable, map[string]string{"status": "not ready", "reason": "stopping"})
-		case settings.Mode() == "outbound" && !connected():
-			answer(w, http.StatusServiceUnavailable, map[string]string{"status": "not ready", "reason": "not connected to the controller"})
-		default:
-			answer(w, http.StatusOK, map[string]string{"status": "ready"})
+			notReady("stopping")
+		case outbound && !connected():
+			notReady("not connected to the controller")
+		case outbound && body["engine"] != "":
+			notReady(body["engine"])
 		}
+		answer(w, status, body)
 	})
 	return mux
 }
@@ -307,13 +339,15 @@ func run() int {
 	}
 	r.SetCache(cache)
 	r.SetEngine(eng)
+	// it starts all the same: the controller hears why no job can run
+	r.CheckEngine()
 	if err := r.ResumeSpools(); err != nil {
 		logger.Error("Runner: the spools of an earlier start cannot be read: %v", err)
 	}
 
 	// step 4 : its probes (alive, and ready once the controller welcomed it in outbound mode) ;
 	// in inbound mode the controller's socket ; over https with HTTPS=1, its own certificate
-	mux := probes(r.IsWelcomed)
+	mux := probes(r.IsWelcomed, r.EngineError)
 	inbound := settings.Mode() == "inbound"
 	if inbound {
 		mux.Handle(socket.RunnerSocketPath, socket.Listener(settings.Token(), r))
@@ -348,13 +382,14 @@ func run() int {
 	shutdown.OnShutdown("listener", server.Close)
 	logger.Notice("Runner '%s' %s starting, %s", settings.Name(), version.App, settings.Mode())
 
-	// step 5 : its health every 20 seconds, and the controller's socket
+	// step 5 : its health and its engine's check every 20 seconds, and the controller's socket
 	ticker, done := time.NewTicker(healthEvery), stopped
 	go func() {
 		for {
 			select {
 			case <-ticker.C:
 				r.SendHealth()
+				r.CheckEngine()
 			case <-done:
 				return
 			}

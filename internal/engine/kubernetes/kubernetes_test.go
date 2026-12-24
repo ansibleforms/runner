@@ -1000,3 +1000,33 @@ func TestAffinity(t *testing.T) {
 		}
 	}
 }
+
+// TestCheck checks the API is asked for what every job takes: a verb the Role lacks is named, an
+// API that refuses the question cannot say, one that fails or answers nonsense is an error.
+func TestCheck(t *testing.T) {
+	a := newAPI(t)
+	e := engineOn(t, a)
+	ctx := context.Background()
+	const call = "POST /apis/authorization.k8s.io/v1/selfsubjectaccessreviews"
+	a.raw[call] = `{"status":{"allowed":true}}`
+	if err := e.Check(ctx); err != nil || a.calls[call] != len(needed) {
+		t.Errorf("all allowed: %v, asked %d times", err, a.calls[call])
+	}
+	a.raw[call] = `{"status":{"allowed":false}}`
+	if err := e.Check(ctx); err == nil || !strings.Contains(err.Error(), "may not create pods in the namespace jobs") {
+		t.Errorf("not allowed: %v", err)
+	}
+	a.raw[call] = `{`
+	if err := e.Check(ctx); err == nil || !strings.Contains(err.Error(), "cannot be read") {
+		t.Errorf("garbled: %v", err)
+	}
+	delete(a.raw, call)
+	a.fail[call] = [2]string{"403", "forbidden"}
+	if err := e.Check(ctx); err != nil {
+		t.Errorf("not let ask: %v", err)
+	}
+	a.fail[call] = [2]string{"500", "down"}
+	if err := e.Check(ctx); err == nil {
+		t.Error("an API that fails")
+	}
+}

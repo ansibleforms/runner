@@ -51,6 +51,8 @@ var (
 	// retryLogs is how long the Runner waits before it reads a container's logs again, once
 	// their stream dropped.
 	retryLogs = time.Second
+	// checkFor is how long the engine has to answer a check.
+	checkFor = 10 * time.Second
 )
 
 // A cancel that comes before its job is kept a minute, a thousand at most.
@@ -93,8 +95,10 @@ type Runner struct {
 	cancels map[int64]time.Time
 	// cache keeps the files the controller sends for the jobs.
 	cache *files.Cache
-	// engine starts the jobs' containers.
-	engine engine.Engine
+	// engine starts the jobs' containers ; engineError is why it cannot be used, as its last
+	// check found it, empty when it can.
+	engine      engine.Engine
+	engineError string
 }
 
 // SetEngine gives the Runner the engine of its jobs' containers.
@@ -1299,10 +1303,53 @@ func (r *Runner) SendHealth() {
 	}
 }
 
+// CheckEngine asks the engine whether jobs can run on it. A change is logged, and sent to the
+// controller at once.
+func (r *Runner) CheckEngine() {
+	r.mu.Lock()
+	eng := r.engine
+	r.mu.Unlock()
+	// step 1 : asked without the lock, the engine may take its time
+	ctx, cancel := context.WithTimeout(context.Background(), checkFor)
+	defer cancel()
+	now := ""
+	if err := eng.Check(ctx); errors.Is(err, context.DeadlineExceeded) {
+		now = fmt.Sprintf("it did not answer within %s", checkFor)
+	} else if err != nil {
+		now = err.Error()
+	}
+	// step 2 : said when it changed only, not every 20 seconds
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if now == r.engineError {
+		return
+	}
+	r.engineError = now
+	if now != "" {
+		logger.Error("Runner '%s': it cannot use its engine (%s), so no job can run: %s", settings.Name(), settings.Engine(), now)
+	} else {
+		logger.Notice("Runner '%s': it can use its engine (%s) again", settings.Name(), settings.Engine())
+	}
+	r.sendHealth()
+}
+
+// EngineError tells why the engine cannot be used, as its last check found it.
+//
+// Returns:
+//
+//	The reason, empty when it can be used.
+func (r *Runner) EngineError() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.engineError
+}
+
 // sendHealth sends the health, while welcomed. The caller holds the lock.
 func (r *Runner) sendHealth() {
 	if r.welcomed && r.session != nil {
-		r.session.Send(socket.Message{"t": "health", "capacity": r.capacity(), "running": r.running(), "stopping": isStopping(), "settings": r.effective(), "env": r.env})
+		r.session.Send(socket.Message{"t": "health", "capacity": r.capacity(), "running": r.running(), "stopping": isStopping(), "settings": r.effective(), "env": r.env,
+			// why no job can run on its engine ; a controller that does not know it ignores it
+			"engineError": orNil(r.engineError)})
 	}
 }
 

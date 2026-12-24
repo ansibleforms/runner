@@ -116,19 +116,45 @@ func TestUsage(t *testing.T) {
 	}
 }
 
-// TestHealth checks that health is 0 while its port takes a connection, 1 once nothing listens.
+// TestHealth checks health over http and https: 0 while its probes answer, not connected to the
+// controller included, 1 while its engine cannot be used or once nothing listens.
 func TestHealth(t *testing.T) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	engineError := ""
+	handler := probes(func() bool { return false }, func() string { return engineError })
+	for _, https := range []string{"", "1"} {
+		engineError = ""
+		srv := httptest.NewUnstartedServer(handler)
+		if https == "1" {
+			srv.StartTLS()
+		} else {
+			srv.Start()
+		}
+		t.Setenv("HTTPS", https)
+		t.Setenv("PORT", strconv.Itoa(srv.Listener.Addr().(*net.TCPAddr).Port))
+		if code, out, _ := output(t, "health"); code != 0 {
+			t.Errorf("HTTPS=%s, answering: exit %d, %q", https, code, out)
+		}
+		engineError = "permission denied"
+		if code, out, _ := output(t, "health"); code != 1 || !strings.Contains(out, "cannot be used") {
+			t.Errorf("HTTPS=%s, no engine: exit %d, %q", https, code, out)
+		}
+		srv.Close()
+		if code, _, _ := output(t, "health"); code != 1 {
+			t.Errorf("HTTPS=%s, nothing listening: exit %d", https, code)
+		}
 	}
-	t.Setenv("PORT", strconv.Itoa(l.Addr().(*net.TCPAddr).Port))
-	if code, _, _ := output(t, "health"); code != 0 {
-		t.Errorf("listening: exit %d", code)
-	}
-	l.Close()
-	if code, _, _ := output(t, "health"); code != 1 {
-		t.Errorf("nothing listening: exit %d", code)
+}
+
+// TestReadyWithoutEngine checks /ready while the engine cannot be used: not ready outbound, ready
+// inbound ; both say so, without the engine's own error.
+func TestReadyWithoutEngine(t *testing.T) {
+	for mode, want := range map[string]int{"outbound": http.StatusServiceUnavailable, "inbound": http.StatusOK} {
+		t.Setenv("RTE_MODE", mode)
+		rec := &recorder{header: http.Header{}}
+		probes(func() bool { return true }, func() string { return "a secret path" }).ServeHTTP(rec, httpRequest(t, "/ready"))
+		if rec.status != want || !strings.Contains(rec.body, `"engine":"its engine`) || strings.Contains(rec.body, "secret") {
+			t.Errorf("%s: %d %s", mode, rec.status, rec.body)
+		}
 	}
 }
 
@@ -162,6 +188,16 @@ func runEnv(t *testing.T, mode string) int {
 	t.Setenv("RTE_URL", "")
 	t.Setenv("RTE_SPOOL_PATH", filepath.Join(t.TempDir(), "spool"))
 	t.Setenv("RTE_CACHE_PATH", filepath.Join(t.TempDir(), "files"))
+	// a fake engine that holds no container
+	sock := filepath.Join(t.TempDir(), "engine.sock")
+	el, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "[]") })}
+	go eng.Serve(el)
+	t.Cleanup(func() { eng.Close() })
+	t.Setenv("RTE_ENGINE_SOCKET", sock)
 	// a fake ansible-playbook, first on the PATH : its version at once, as where ansible is not
 	bin := t.TempDir()
 	_ = os.WriteFile(filepath.Join(bin, "ansible-playbook"), []byte("#!/bin/sh\necho 'ansible-playbook [core 2.18.1]'\n"), 0o755)
@@ -239,8 +275,23 @@ func TestRunOutbound(t *testing.T) {
 func TestRunInbound(t *testing.T) {
 	port := runEnv(t, "inbound")
 	done := started(t, port)
-	if code, body := get(port, "/ready"); code != http.StatusOK || body["status"] != "ready" {
+	if code, body := get(port, "/ready"); code != http.StatusOK || body["status"] != "ready" || body["engine"] != "" {
 		t.Errorf("/ready %d %v", code, body)
+	}
+	close(stopped)
+	<-done
+}
+
+// TestRunWithoutEngine checks a Runner that cannot use its engine starts, and says so.
+func TestRunWithoutEngine(t *testing.T) {
+	port := runEnv(t, "inbound")
+	t.Setenv("RTE_ENGINE_SOCKET", filepath.Join(t.TempDir(), "none.sock"))
+	done := started(t, port)
+	if _, body := get(port, "/ready"); body["engine"] == "" {
+		t.Errorf("/ready %v", body)
+	}
+	if code, _, _ := output(t, "health"); code != 1 {
+		t.Errorf("health: exit %d", code)
 	}
 	close(stopped)
 	<-done
@@ -252,7 +303,7 @@ func TestReadyWhileStopping(t *testing.T) {
 	stopping = func() bool { return true }
 	defer func() { stopping = shutdown.IsStopping }()
 	rec := &recorder{header: http.Header{}}
-	probes(func() bool { return true }).ServeHTTP(rec, httpRequest(t, "/ready"))
+	probes(func() bool { return true }, func() string { return "" }).ServeHTTP(rec, httpRequest(t, "/ready"))
 	if rec.status != http.StatusServiceUnavailable || !strings.Contains(rec.body, "stopping") {
 		t.Errorf("/ready while stopping: %d %s", rec.status, rec.body)
 	}

@@ -18,14 +18,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/ansibleforms/runner/internal/engine"
 )
@@ -201,6 +204,45 @@ func (e *Engine) callJSON(ctx context.Context, method, path string, in, out any)
 func notFound(err error) bool {
 	var a *apiError
 	return errors.As(err, &a) && a.status == http.StatusNotFound
+}
+
+// ─── whether it can be used ───────────────────────────────────────────────────
+
+// Check lists the Runner's containers, which needs the host's socket as a job does.
+func (e *Engine) Check(ctx context.Context) error {
+	_, err := e.List(ctx)
+	// the call's address says nothing to a reader: the socket's own error does
+	var call *url.Error
+	if errors.As(err, &call) {
+		err = call.Err
+	}
+	if errors.Is(err, fs.ErrPermission) {
+		return fmt.Errorf("%w: %s", err, e.permissionFix())
+	}
+	return err
+}
+
+// inGroup tells whether the Runner's process is in a group ; the tests replace it.
+var inGroup = func(gid int) bool {
+	groups, _ := os.Getgroups()
+	return gid == os.Getegid() || slices.Contains(groups, gid)
+}
+
+// permissionFix says how to let the Runner open the host's socket: a restart does not, its
+// container has to be made again with the socket's group.
+//
+// Returns:
+//
+//	What to set.
+func (e *Engine) permissionFix() string {
+	if info, err := os.Stat(e.socket); err == nil {
+		gid := int(info.Sys().(*syscall.Stat_t).Gid)
+		// the group may use it, and the Runner is not in it
+		if info.Mode().Perm()&0o020 != 0 && !inGroup(gid) {
+			return fmt.Sprintf("the socket's group is %d and the runner is not in it. Set ENGINE_SOCKET_GID=%d in the Compose project's .env (--group-add %d with docker run) and create the container again", gid, gid, gid)
+		}
+	}
+	return fmt.Sprintf("the runner's user (uid %d) may not open the socket. Check its owner, its mode and SELinux ; on rootless Podman set RTE_USER=0 in the Compose project's .env (--user 0 with podman run) and create the container again", os.Geteuid())
 }
 
 // ─── a job's container ────────────────────────────────────────────────────────

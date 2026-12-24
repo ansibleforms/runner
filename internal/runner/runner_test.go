@@ -336,6 +336,37 @@ func TestHealth(t *testing.T) {
 	}
 }
 
+// TestCheckEngine checks why its engine cannot be used goes to the controller as it changes, and
+// is gone once it can be used again.
+func TestCheckEngine(t *testing.T) {
+	env(t)
+	was := checkFor
+	defer func() { checkFor = was }()
+	checkFor = 10 * time.Millisecond
+	r, c, conn, _ := connected(t)
+	eng := &fakeEngine{}
+	r.SetEngine(eng)
+	send(t, conn, socket.Message{"t": "welcome"})
+	for !r.IsWelcomed() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	// it can be used, as before : nothing sent, so the first health is the denied one's
+	r.CheckEngine()
+	for _, step := range []struct {
+		err  error
+		want any
+	}{{errors.New("permission denied"), "permission denied"}, {context.DeadlineExceeded, "it did not answer within 10ms"}, {nil, nil}} {
+		eng.set(func() { eng.checkErr = step.err })
+		r.CheckEngine()
+		if h := c.next(t, "health"); h["engineError"] != step.want {
+			t.Errorf("%v: health %v", step.err, h)
+		}
+		if got := r.EngineError(); (got == "") != (step.want == nil) {
+			t.Errorf("%v: %q", step.err, got)
+		}
+	}
+}
+
 // TestSockets checks a newer socket replaces an older one, and a socket gone is let go.
 func TestSockets(t *testing.T) {
 	env(t)
@@ -486,6 +517,7 @@ type fakeEngine struct {
 	logsErrs   int
 	listed     []engine.Found
 	listErr    error
+	checkErr   error
 	script     func(c *container, w *jobstream.Writer)
 	// specs are the containers asked for, in order
 	specs []engine.Spec
@@ -600,6 +632,16 @@ func (e *fakeEngine) Remove(_ context.Context, id string) error {
 	e.removed = append(e.removed, id)
 	os.RemoveAll(e.containers[id].folder)
 	return nil
+}
+
+func (e *fakeEngine) Check(ctx context.Context) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if errors.Is(e.checkErr, context.DeadlineExceeded) {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return e.checkErr
 }
 
 func (e *fakeEngine) List(context.Context) ([]engine.Found, error) {
