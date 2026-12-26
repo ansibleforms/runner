@@ -41,23 +41,20 @@ A Runner joins its controller in one of two modes (`RTE_MODE`):
 | `outbound` (default) | It dials the controller: no port to open on the Runner's side |
 | `inbound` | The controller dials it, for a Runner the controller can reach |
 
-## Documentation
+## The AnsibleForms ecosystem
 
-The Runner's reference lives on [ansibleforms.com](https://ansibleforms.com), with the rest of the AnsibleForms documentation:
+The repositories that make up AnsibleForms:
 
-| Page | What it covers |
-|---|---|
-| [The installer](https://ansibleforms.com/installation/installer.html#a-runner) | Installing a Runner with the installer's Runner role |
-| [Docker](https://ansibleforms.com/rte/runner/docker.html#docker) | Running it by hand with `docker run`, or as a Docker Compose service |
-| [Podman](https://ansibleforms.com/rte/runner/docker.html#podman) | Running it on Podman, rootful or rootless |
-| [Kubernetes with Helm](https://ansibleforms.com/installation/kubernetes.html#a-runner-on-kubernetes) | Installing it with the AnsibleForms chart's runner mode |
-| [Host folders in the jobs](https://ansibleforms.com/rte/runner/docker.html#host-folders-in-the-jobs) | `RTE_JOB_MOUNTS` on Docker and Podman, and `PYTHONPATH` |
-| [An image per job](https://ansibleforms.com/rte/runner/#an-image-per-job) | The image a job runs in, `RTE_IMAGES_ALLOWED` and registry logins |
-| [Kubernetes](https://ansibleforms.com/rte/runner/kubernetes.html) | A pod per job, its Role ([deploy/kubernetes-rbac.yaml](deploy/kubernetes-rbac.yaml)) and its pod |
-| [The Runner's volumes](https://ansibleforms.com/rte/runner/kubernetes.html#the-runners-volumes-in-the-jobs) | `RTE_JOB_MOUNTS` on Kubernetes: claims, secrets and configMaps |
-| [Placing the jobs' pods](https://ansibleforms.com/rte/runner/kubernetes.html#placing-the-jobs-pods) | `RTE_JOB_*` on Kubernetes: nodeSelector, tolerations, affinity, priority class and resources |
-| [A job on a node just added](https://ansibleforms.com/rte/runner/kubernetes.html#a-job-on-a-node-just-added) | `RTE_JOB_ATTACH_*` on Kubernetes: retrying the attach while a new node's kubelet certificate waits for approval |
-| [Settings](https://ansibleforms.com/rte/runner/settings.html) | Every environment variable it reads, and its default |
+| Repository | Description |
+| ---------- | ----------- |
+| [controller](https://github.com/ansibleforms/ansibleforms) | The Controller: self-service forms, Designer, REST API and jobs |
+| [installer](https://github.com/ansibleforms/installer) | Installs or upgrades a Controller, Runner or Builder in one command |
+| [docker](https://github.com/ansibleforms/docker) | Docker Compose setup for the Controller, with MySQL and samples |
+| [helm-charts](https://github.com/ansibleforms/helm-charts) | Helm chart for the Controller and its database on Kubernetes |
+| [runner](https://github.com/ansibleforms/runner) | The Runner: runs the Controller's playbooks and workflows in containers |
+| [builder](https://github.com/ansibleforms/builder) | The Builder: builds the Ansible execution environments |
+| [rte](https://github.com/ansibleforms/rte) | Ready-made Ansible execution environments (RTE): base, core and full |
+| [website](https://github.com/ansibleforms/website) | Source of the documentation at ansibleforms.com |
 
 ## Contributing
 
