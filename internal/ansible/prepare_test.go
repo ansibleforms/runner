@@ -169,7 +169,7 @@ func TestArgs(t *testing.T) {
 
 // TestPlaybookEnv checks the application's and the Runner's variables never reach a playbook.
 func TestPlaybookEnv(t *testing.T) {
-	env := PlaybookEnv([]string{"PATH=/bin", "RTE_TOKEN=x", "MYSQL_PWD=y", "DB_PASSWORD=z", "HOME=/h", "EMPTY="})
+	env := PlaybookEnv([]string{"PATH=/bin", "RTE_TOKEN=x", "MYSQL_PWD=y", "DB_PASSWORD=z", "HTTPS_KEY_PASSPHRASE=p", "APPROVAL_MAX_HOURS=1", "HOME=/h", "EMPTY="})
 	if !reflect.DeepEqual(env, map[string]string{"PATH": "/bin", "HOME": "/h", "EMPTY": ""}) {
 		t.Errorf("env %v", env)
 	}
