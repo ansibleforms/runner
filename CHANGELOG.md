@@ -1,13 +1,13 @@
 # Changelog
 
-Each release of the RTE Runner will have the version of the AnsibleForms release it follows, and be published with it.
+Each release of the Runner will have the version of the AnsibleForms release it follows, and be published with it.
 The changes made to the Runner between two releases wait under Unreleased and go out with the next one.
 
 ## Unreleased
 
 ## 7.14.0
 
-The RTE Runner of [AnsibleForms 7.14.0](https://github.com/ansibleforms/ansibleforms/releases/tag/7.14.0).
+The Runner of [AnsibleForms 7.14.0](https://github.com/ansibleforms/ansibleforms/releases/tag/7.14.0).
 
 ### Changed
 
@@ -19,7 +19,7 @@ The RTE Runner of [AnsibleForms 7.14.0](https://github.com/ansibleforms/ansiblef
 
 ## 7.13.0
 
-The RTE Runner of [AnsibleForms 7.13.0](https://github.com/ansibleforms/ansibleforms/releases/tag/7.13.0).
+The Runner of [AnsibleForms 7.13.0](https://github.com/ansibleforms/ansibleforms/releases/tag/7.13.0).
 
 ### Fixed
 
@@ -30,11 +30,11 @@ The RTE Runner of [AnsibleForms 7.13.0](https://github.com/ansibleforms/ansiblef
 
 ## 7.12.0
 
-The RTE Runner of [AnsibleForms 7.12.0](https://github.com/ansibleforms/ansibleforms/releases/tag/7.12.0).
+The Runner of [AnsibleForms 7.12.0](https://github.com/ansibleforms/ansibleforms/releases/tag/7.12.0).
 
 ## 7.11.0
 
-The RTE Runner of [AnsibleForms 7.11.0](https://github.com/ansibleforms/ansibleforms/releases/tag/7.11.0).
+The Runner of [AnsibleForms 7.11.0](https://github.com/ansibleforms/ansibleforms/releases/tag/7.11.0).
 
 ### Changed
 
@@ -47,7 +47,7 @@ The RTE Runner of [AnsibleForms 7.11.0](https://github.com/ansibleforms/ansiblef
 
 ## 7.10.0
 
-The RTE Runner of [AnsibleForms 7.10.0](https://github.com/ansibleforms/ansibleforms/releases/tag/7.10.0).
+The Runner of [AnsibleForms 7.10.0](https://github.com/ansibleforms/ansibleforms/releases/tag/7.10.0).
 
 ### Added
 
@@ -57,7 +57,7 @@ The RTE Runner of [AnsibleForms 7.10.0](https://github.com/ansibleforms/ansiblef
 
 ## 7.9.0
 
-The RTE Runner of [AnsibleForms 7.9.0](https://github.com/ansibleforms/ansibleforms/releases/tag/7.9.0).
+The Runner of [AnsibleForms 7.9.0](https://github.com/ansibleforms/ansibleforms/releases/tag/7.9.0).
 
 ### Added
 
@@ -73,11 +73,11 @@ The RTE Runner of [AnsibleForms 7.9.0](https://github.com/ansibleforms/ansiblefo
 
 ## 7.8.0
 
-The RTE Runner of [AnsibleForms 7.8.0](https://github.com/ansibleforms/ansibleforms/releases/tag/7.8.0).
+The Runner of [AnsibleForms 7.8.0](https://github.com/ansibleforms/ansibleforms/releases/tag/7.8.0).
 
 ### Added
 
-- **Written in Go:** the RTE Runner of AnsibleForms, with its outbound and inbound modes
+- **Written in Go:** the Runner of AnsibleForms, with its outbound and inbound modes
 - **A container per job:** each job runs in a fresh container of `RTE_IMAGE`, removed once it ends
 - **Docker, Podman or Kubernetes:** `RTE_ENGINE` picks the engine; a pod per job on Kubernetes
 - **Survives a restart:** a restarted Runner finds its jobs' containers and reads on where it stopped

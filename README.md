@@ -1,4 +1,4 @@
-# AnsibleForms RTE Runner
+# AnsibleForms Runner
 
 [![CI](https://img.shields.io/github/actions/workflow/status/ansibleforms/runner/ci.yml?branch=main&label=CI)](https://github.com/ansibleforms/runner/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
@@ -53,7 +53,7 @@ The repositories that make up AnsibleForms:
 | [helm-charts](https://github.com/ansibleforms/helm-charts) | Helm chart for the Controller and its database on Kubernetes |
 | [runner](https://github.com/ansibleforms/runner) | The Runner: runs the Controller's playbooks and workflows in containers |
 | [builder](https://github.com/ansibleforms/builder) | The Builder: builds the Ansible execution environments |
-| [rte](https://github.com/ansibleforms/rte) | Ready-made Ansible execution environments (RTE): base, core and full |
+| [rte](https://github.com/ansibleforms/rte) | Ready-made Ansible execution environments: base, core and full |
 | [website](https://github.com/ansibleforms/website) | Source of the documentation at ansibleforms.com |
 
 ## Contributing

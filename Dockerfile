@@ -1,4 +1,4 @@
-# The AnsibleForms RTE Runner : meets the controller and runs each job it hands over in a container
+# The AnsibleForms Runner : meets the controller and runs each job it hands over in a container
 # of its own (RTE_IMAGE), on Docker, Podman or Kubernetes. One Go binary on Alpine, no python and
 # no ansible : the jobs' image brings them. Its binary is also what each job's container runs.
 #
@@ -25,7 +25,7 @@ FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c60
 ARG VERSION=
 LABEL org.opencontainers.image.source="https://github.com/ansibleforms/runner" \
       org.opencontainers.image.url="https://ansibleforms.com" \
-      org.opencontainers.image.title="AnsibleForms RTE Runner" \
+      org.opencontainers.image.title="AnsibleForms Runner" \
       org.opencontainers.image.description="Runs the playbooks and workflows of an AnsibleForms controller, each job in a container of its own" \
       org.opencontainers.image.licenses="GPL-3.0" \
       org.opencontainers.image.version="${VERSION}"

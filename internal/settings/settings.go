@@ -236,7 +236,8 @@ func MetricsToken() string { return os.Getenv("METRICS_TOKEN") }
 
 // ─── a playbook's run ─────────────────────────────────────────────────────────
 
-// Image is the RTE image a job's container runs (RTE_IMAGE): python and ansible-core in it.
+// Image is the execution environment image a job's container runs (RTE_IMAGE): python and
+// ansible-core in it.
 //
 // Returns:
 //

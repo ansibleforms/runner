@@ -1,4 +1,4 @@
-# Contributing to the AnsibleForms RTE Runner
+# Contributing to the AnsibleForms Runner
 
 Thanks for helping out. This repository is the Runner that runs an AnsibleForms controller's playbooks and workflows.
 The application itself lives in [ansibleforms/ansibleforms](https://github.com/ansibleforms/ansibleforms).

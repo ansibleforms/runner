@@ -769,7 +769,8 @@ type containerStatus struct {
 	} `json:"state"`
 }
 
-// JobUID is the uid and gid a job's containers run as : the node user of the RTE images.
+// JobUID is the uid and gid a job's containers run as : the node user of the execution
+// environment images.
 const JobUID = 1000
 
 // containerSecurity is each container's part of the restricted Pod Security Standard.

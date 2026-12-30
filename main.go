@@ -35,7 +35,7 @@ import (
 // usage lists the commands (--help). The Runner takes its settings from its environment
 // (.env.example lists them), so it has no flags.
 func usage() {
-	fmt.Fprint(os.Stderr, `AnsibleForms RTE Runner
+	fmt.Fprint(os.Stderr, `AnsibleForms Runner
 
   ansibleforms-rte-runner [command]
 
