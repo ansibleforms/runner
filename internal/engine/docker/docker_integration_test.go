@@ -16,11 +16,18 @@ import (
 	"github.com/ansibleforms/runner/internal/socket"
 )
 
+// injected are a job's secrets with what its custom credentials give it: a variable of its
+// environment, which its output must not show, and two files, one naming the other.
+const injected = `{"mask": ["ci-secret-1234"], "inject": {
+  "vars": {"ci_conf": {"$parts": [{"file": "0/conf"}]}},
+  "env": {"CI_TOKEN": "ci-secret-1234"},
+  "files": [{"name": "0/conf", "content": {"$parts": ["ca=", {"file": "0/ca"}]}}, {"name": "0/ca", "content": "the ca"}]}}`
+
 // TestRealPlaybook runs a real playbook in a container of a real host: the Runner's binary
 // (AF_RUNNER_BINARY, a static build) in RTE_IMAGE, on the host's socket (RTE_ENGINE_SOCKET, else
 // /var/run/docker.sock). Its lines are read as the container's logs: it started, said its
 // output, and ended successfully ; a second job is aborted by a stop. Each is listed by its
-// labels while it is there.
+// labels while it is there. Both get the environment variable and the files of their credentials.
 func TestRealPlaybook(t *testing.T) {
 	binary, image := os.Getenv("AF_RUNNER_BINARY"), os.Getenv("RTE_IMAGE")
 	if binary == "" || image == "" {
@@ -43,12 +50,19 @@ func TestRealPlaybook(t *testing.T) {
   tasks:
     - ansible.builtin.debug:
         msg: "hello from job {{ job_id }}, {{ lookup('ansible.builtin.file', '/mnt/af/greeting.txt') }}"
+    - name: the environment variable and the files of its credentials
+      ansible.builtin.assert:
+        that:
+          - lookup('ansible.builtin.env', 'CI_TOKEN') | length == 14
+          - lookup('ansible.builtin.file', lookup('ansible.builtin.file', ci_conf) | regex_replace('^ca=', '')) == 'the ca'
+    - ansible.builtin.debug:
+        msg: "token <{{ lookup('ansible.builtin.env', 'CI_TOKEN') }}>"
     - ansible.builtin.pause:
         seconds: "{{ wait }}"
 `), 0o644)
 	run := func(id int64, wait int, stop bool) (string, string) {
 		var in bytes.Buffer
-		h := jobstream.Header{ID: id, Playbook: "playbook", Extravars: map[string]any{"__playbook__": "site.yml", "job_id": id, "wait": wait}}
+		h := jobstream.Header{ID: id, Playbook: "playbook", Extravars: map[string]any{"__playbook__": "site.yml", "job_id": id, "wait": wait}, Secrets: []byte(injected)}
 		if err := jobstream.WriteJob(&in, h, map[string]string{"playbook": dir}); err != nil {
 			t.Fatal(err)
 		}
@@ -86,7 +100,7 @@ func TestRealPlaybook(t *testing.T) {
 		})
 		return status, out.String()
 	}
-	if status, out := run(1, 0, false); status != "success" || !strings.Contains(out, "hello from job 1, mounted from the host") {
+	if status, out := run(1, 0, false); status != "success" || !strings.Contains(out, "hello from job 1, mounted from the host") || !strings.Contains(out, "token <") || strings.Contains(out, "ci-secret-1234") {
 		t.Errorf("a job: %s\n%s", status, out)
 	}
 	if status, out := run(2, 120, true); status != "aborted" {

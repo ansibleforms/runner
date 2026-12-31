@@ -189,7 +189,7 @@ func TestHello(t *testing.T) {
 	if hello["env"].(map[string]any)["maxJobs"] != 3.0 || hello["settings"].(map[string]any)["cacheMb"] != 1024.0 {
 		t.Errorf("settings %v env %v", hello["settings"], hello["env"])
 	}
-	if c := hello["capabilities"].([]any); len(c) != 1 || c[0] != JobImageCapability || hello["image"] != settings.Image() {
+	if c := hello["capabilities"].([]any); len(c) != 2 || c[0] != JobImageCapability || c[1] != InjectorsCapability || hello["image"] != settings.Image() {
 		t.Errorf("capabilities %v image %v", hello["capabilities"], hello["image"])
 	}
 }

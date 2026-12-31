@@ -123,6 +123,13 @@ kill) kill -KILL $$ ;;
 behind) (sleep 3; echo late) & echo "left one behind" ;;
 badstatus) mkdir -p .joblogs; echo "a: [x" > ".joblogs/job_status_$JOB.yml" ;;
 agent) echo "agent: $SSH_AUTH_SOCK" ;;
+inject)
+  for a in "$@"; do case "$a" in @*) cat "${a#@}"; echo ;; esac; done
+  conf="${KUBE_CONF#file:}"
+  echo "token: $KUBE_TOKEN cp: $ANSIBLE_SSH_CONTROL_PATH_DIR"
+  echo "conf: $(cat "$conf")"
+  echo "ca: $(cat "$(sed 's/^ca=//' "$conf")")"
+  ;;
 checkpoints)
   echo "args: $*"
   echo "pause: $AF_PAUSE_FILE cache: $ANSIBLE_CACHE_PLUGIN $ANSIBLE_CACHE_PLUGINS"
