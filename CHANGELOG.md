@@ -5,6 +5,10 @@ The changes made to the Runner between two releases wait under Unreleased and go
 
 ## Unreleased
 
+### Added
+
+- **Custom credentials' environment variables and files:** a playbook gets them, private to its job and gone with it, their secrets masked
+
 ## 7.14.0
 
 The Runner of [AnsibleForms 7.14.0](https://github.com/ansibleforms/ansibleforms/releases/tag/7.14.0).

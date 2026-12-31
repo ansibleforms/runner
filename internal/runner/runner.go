@@ -479,8 +479,9 @@ func (r *Runner) Attach(s *socket.Session) {
 		"paused":   r.pausedJobs(),
 		"settings": now,
 		"env":      r.env,
-		// a job may name the image it runs in, and the one it runs in when it names none
-		"capabilities": []string{JobImageCapability},
+		// a job may name the image it runs in, and the one it runs in when it names none ; and have
+		// credentials that give it environment variables and files
+		"capabilities": []string{JobImageCapability, InjectorsCapability},
 		"image":        settings.Image(),
 	})
 }
@@ -636,6 +637,10 @@ func (r *Runner) start(s *socket.Session, id int64, msg socket.Message, sec json
 
 // JobImageCapability is what the hello says so the controller may send a job the image it runs in.
 const JobImageCapability = "jobImage"
+
+// InjectorsCapability is what the hello says so the controller may send a job the environment
+// variables and files of its custom credentials (ansible.Inject) ; it refuses the job otherwise.
+const InjectorsCapability = "credentialInjectors"
 
 // registryLogin takes the login of the registry of a job's image out of its secrets: it is the
 // runner's, for the pull, never the job's.

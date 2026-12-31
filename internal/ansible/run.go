@@ -41,6 +41,8 @@ var (
 	killGroup = syscall.Kill
 	// prepareKey makes the job's private key usable.
 	prepareKey = sshkey.Prepare
+	// prepareInjections makes what the job's custom credentials inject.
+	prepareInjections = makeInjections
 )
 
 func init() {
@@ -73,11 +75,14 @@ type Vault struct {
 }
 
 // Secrets are a job's secrets, as the controller sends them sealed: the form's credentials, its
-// ansible login, its vault password.
+// ansible login, its vault password, and what its custom credentials give it: the values its output
+// must not show, whatever their names, and what they inject.
 type Secrets struct {
 	Credentials map[string]any `json:"credentials"`
 	Ansible     *Credential    `json:"ansible"`
 	Vault       *Vault         `json:"vault"`
+	Mask        []string       `json:"mask"`
+	Inject      *Inject        `json:"inject"`
 }
 
 // IO is where a run sends what it does: the Runner turns each call into an item of the job.
@@ -221,6 +226,8 @@ func Run(job Job, sec Secrets, io IO) {
 	}
 	extravars["__jobid__"] = float64(job.ID)
 	job.Mask.Add(mask.Collect(sec.Credentials)...)
+	// the custom credentials' secret values, whose names say nothing
+	job.Mask.Add(sec.Mask...)
 	merged := map[string]any{}
 	for k, v := range extravars {
 		merged[k] = v
@@ -294,6 +301,15 @@ func Run(job Job, sec Secrets, io IO) {
 		return
 	}
 	defer os.RemoveAll(jobDir)
+	// what its custom credentials inject: their files in that folder, the extra vars naming them
+	injectedVars, injectedEnv, err := prepareInjections(sec.Inject, jobDir)
+	if err != nil {
+		end(io, counter+1, "[ERROR]: Playbook failed: the files of its credentials cannot be written: "+err.Error())
+		return
+	}
+	for k, v := range injectedVars {
+		merged[k] = v
+	}
 	keyEnv := map[string]string{}
 	if key != nil {
 		k, err := prepareKey(job.ID, key.PrivateKey, key.Passphrase)
@@ -351,6 +367,7 @@ func Run(job Job, sec Secrets, io IO) {
 		extravars: extravarsJSON,
 		hidden:    hiddenJSON,
 		limit:     limitContent(rerun),
+		injected:  injectedEnv,
 		env:       withControlPath(keyEnv, controlPath),
 	}, counter)
 }
@@ -413,7 +430,9 @@ type run struct {
 	extravars []byte
 	hidden    []byte
 	limit     string
-	env       map[string]string
+	// injected is the environment its custom credentials give ; env the run's own, which wins
+	injected map[string]string
+	env      map[string]string
 }
 
 // jobLog sends a job's log file when it changed.
@@ -523,6 +542,10 @@ func execute(job Job, io IO, r run, counter int64) {
 
 	// step 2 : ansible-playbook, in a process group of its own, its streams read
 	env := PlaybookEnv(os.Environ())
+	// what its custom credentials add, before all the run sets itself: never over it
+	for k, v := range r.injected {
+		env[k] = v
+	}
 	CallbackEnv(env, PluginsDir, r.directory, artifactsFile, eventsFile, settings.MaskRegex())
 	env["AF_PAUSE_FILE"] = pauseFile
 	if checkpointFile != "" {

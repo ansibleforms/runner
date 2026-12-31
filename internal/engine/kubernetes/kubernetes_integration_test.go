@@ -19,6 +19,13 @@ import (
 	"github.com/ansibleforms/runner/internal/socket"
 )
 
+// injected are a job's secrets with what its custom credentials give it: a variable of its
+// environment, which its output must not show, and two files, one naming the other.
+const injected = `{"mask": ["ci-secret-1234"], "inject": {
+  "vars": {"ci_conf": {"$parts": [{"file": "0/conf"}]}},
+  "env": {"CI_TOKEN": "ci-secret-1234"},
+  "files": [{"name": "0/conf", "content": {"$parts": ["ca=", {"file": "0/ca"}]}}, {"name": "0/ca", "content": "the ca"}]}}`
+
 // realEngine is an engine on the real cluster, as the Runner's service account (AF_K8S_API,
 // AF_K8S_TOKEN_FILE, AF_K8S_CA), its pods in the namespace default.
 //
@@ -66,7 +73,7 @@ func runReal(t *testing.T, e *Engine, id int64, dir string, extravars map[string
 	t.Helper()
 	var in bytes.Buffer
 	extravars["__playbook__"], extravars["job_id"] = "site.yml", id
-	h := jobstream.Header{ID: id, Playbook: "playbook", Extravars: extravars}
+	h := jobstream.Header{ID: id, Playbook: "playbook", Extravars: extravars, Secrets: []byte(injected)}
 	if err := jobstream.WriteJob(&in, h, map[string]string{"playbook": dir}); err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +135,8 @@ func runReal(t *testing.T, e *Engine, id int64, dir string, extravars map[string
 // TestRealPlaybook runs a real playbook in a pod of a real cluster, as the Runner's service
 // account: its binary copied from AF_RUNNER_IMAGE by the init container, the job in RTE_IMAGE.
 // One job ends successfully with its output, one stopped ends as aborted ; each is listed by its
-// labels while it is there. A 2 MiB file goes in with the job, whole.
+// labels while it is there. A 2 MiB file goes in with the job, whole. Both get the
+// environment variable and the files of their credentials.
 func TestRealPlaybook(t *testing.T) {
 	e := realEngine(t, "")
 	dir := t.TempDir()
@@ -142,6 +150,13 @@ func TestRealPlaybook(t *testing.T) {
       register: big
     - ansible.builtin.assert:
         that: big.stat.size == 2097152
+    - name: the environment variable and the files of its credentials
+      ansible.builtin.assert:
+        that:
+          - lookup('ansible.builtin.env', 'CI_TOKEN') | length == 14
+          - lookup('ansible.builtin.file', lookup('ansible.builtin.file', ci_conf) | regex_replace('^ca=', '')) == 'the ca'
+    - ansible.builtin.debug:
+        msg: "token <{{ lookup('ansible.builtin.env', 'CI_TOKEN') }}>"
     - ansible.builtin.pause:
         seconds: "{{ wait }}"
 `), 0o644)
@@ -151,7 +166,7 @@ func TestRealPlaybook(t *testing.T) {
 		big[i] = byte(i * 7)
 	}
 	_ = os.WriteFile(filepath.Join(dir, "big.bin"), big, 0o644)
-	if status, out := runReal(t, e, 1, dir, map[string]any{"wait": 0}, false, nil); status != "success" || !strings.Contains(out, "hello from job 1") {
+	if status, out := runReal(t, e, 1, dir, map[string]any{"wait": 0}, false, nil); status != "success" || !strings.Contains(out, "hello from job 1") || !strings.Contains(out, "token <") || strings.Contains(out, "ci-secret-1234") {
 		t.Errorf("a job: %s\n%s", status, out)
 	}
 	if status, out := runReal(t, e, 2, dir, map[string]any{"wait": 120}, true, nil); status != "aborted" {
