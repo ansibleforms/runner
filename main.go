@@ -17,6 +17,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ansibleforms/runner/internal/agent"
@@ -368,7 +369,9 @@ func run() int {
 		raw, _ := os.ReadFile(settings.HTTPSCert())
 		certText = string(raw)
 	}
-	go func() {
+	// what runs beside it: over before it returns, so nothing of it logs after its end
+	var beside sync.WaitGroup
+	beside.Go(func() {
 		var err error
 		if server.TLSConfig != nil {
 			err = server.ListenAndServeTLS("", "")
@@ -378,23 +381,30 @@ func run() int {
 		if err != nil && err != http.ErrServerClosed {
 			logger.Error("Runner: it cannot listen on %s: %v", server.Addr, err)
 		}
-	}()
+	})
 	shutdown.OnShutdown("listener", server.Close)
 	logger.Notice("Runner '%s' %s starting, %s", settings.Name(), version.App, settings.Mode())
 
 	// step 5 : its health and its engine's check every 20 seconds, and the controller's socket
-	ticker, done := time.NewTicker(healthEvery), stopped
-	go func() {
+	ticker, done, ended := time.NewTicker(healthEvery), stopped, make(chan struct{})
+	beside.Go(func() {
 		for {
 			select {
 			case <-ticker.C:
 				r.SendHealth()
 				r.CheckEngine()
-			case <-done:
+			case <-ended:
 				return
 			}
 		}
-	}()
+	})
+	release := sync.OnceFunc(func() {
+		ticker.Stop()
+		close(ended)
+		_ = server.Close()
+		beside.Wait()
+	})
+	defer release()
 	var dialer *socket.Dialer
 	if settings.Mode() == "outbound" {
 		d, err := socket.DialOut(settings.Token(), r)
@@ -414,8 +424,7 @@ func run() int {
 
 	<-done
 	// released (in the tests only) : what it started stops, its dial last
-	ticker.Stop()
-	_ = server.Close()
+	release()
 	if dialer != nil {
 		_ = dialer.Stop()
 		<-dialer.Done()
